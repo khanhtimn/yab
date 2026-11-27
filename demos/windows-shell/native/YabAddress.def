@@ -1,0 +1,3 @@
+LIBRARY YabAddress
+EXPORTS
+    yab_address_v1

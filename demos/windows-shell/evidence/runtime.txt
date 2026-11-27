@@ -1,0 +1,25 @@
+2026-11-27T23:44:50.8584535+00:00 startup theme=Dark DPI=96
+2026-11-27T23:44:50.8927043+00:00 WebView2 158.0.4370.45
+2026-11-27T23:44:50.8983660+00:00 space Work profile=shared private=False tabs=46e54f64-e3ac-4f02-9f66-1e9d7246780a,468f9a39-3370-4df2-9afe-300b09fcabad
+2026-11-27T23:44:51.3018874+00:00 page tab=46e54f64-e3ac-4f02-9f66-1e9d7246780a profile=shared private=False
+2026-11-27T23:44:51.3072297+00:00 start tab=46e54f64-e3ac-4f02-9f66-1e9d7246780a nav=2 http://127.0.0.1:8765/index.html
+2026-11-27T23:44:51.3958398+00:00 complete tab=46e54f64-e3ac-4f02-9f66-1e9d7246780a nav=2 success=True http://127.0.0.1:8765/index.html
+2026-11-27T23:45:49.0266634+00:00 Swift resolved 127.0.0.1:8765/second.html -> http://127.0.0.1:8765/second.html
+2026-11-27T23:45:49.0664005+00:00 loaded <checkout>\demos\windows-shell\.build\host\YabAddress.DLL
+2026-11-27T23:45:49.0667566+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\swiftSwiftOnoneSupport.dll
+2026-11-27T23:45:49.0669739+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\FoundationEssentials.dll
+2026-11-27T23:45:49.0671991+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\Foundation.dll
+2026-11-27T23:45:49.0673999+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\swiftCore.dll
+2026-11-27T23:45:49.0676066+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\swift_Concurrency.dll
+2026-11-27T23:45:49.0678058+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\swift_StringProcessing.dll
+2026-11-27T23:45:49.0679987+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\swiftWinSDK.dll
+2026-11-27T23:45:49.0682299+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\swiftObservation.dll
+2026-11-27T23:45:49.0685107+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\swiftCRT.dll
+2026-11-27T23:45:49.0687499+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\swiftSynchronization.dll
+2026-11-27T23:45:49.0689601+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\FoundationInternationalization.dll
+2026-11-27T23:45:49.0691977+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\swiftDispatch.dll
+2026-11-27T23:45:49.0694057+00:00 loaded <LocalAppData>\Programs\Swift\Runtimes\6.4.3\usr\bin\swift_RegexParser.dll
+2026-11-27T23:45:49.0730386+00:00 start tab=46e54f64-e3ac-4f02-9f66-1e9d7246780a nav=3 http://127.0.0.1:8765/second.html
+2026-11-27T23:45:49.0887811+00:00 complete tab=46e54f64-e3ac-4f02-9f66-1e9d7246780a nav=3 success=True http://127.0.0.1:8765/second.html
+2026-11-27T23:45:49.8727592+00:00 start tab=46e54f64-e3ac-4f02-9f66-1e9d7246780a nav=4 http://127.0.0.1:8765/index.html
+2026-11-27T23:45:49.8829431+00:00 complete tab=46e54f64-e3ac-4f02-9f66-1e9d7246780a nav=4 success=True http://127.0.0.1:8765/index.html

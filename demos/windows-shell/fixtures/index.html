@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Navigation fixture</title>
+<style>
+  :root { color-scheme: light dark; font: 16px system-ui; }
+  body { margin: 24px; }
+  h1 { font-size: 24px; }
+  main { display: grid; gap: 16px; justify-items: start; }
+  input, select, button { font: inherit; }
+  output { display: block; }
+</style>
+</head>
+<body>
+<h1>Navigation fixture</h1>
+<main>
+  <label>Page input <input id="page-input" autocomplete="off"></label>
+  <label>Choice <select><option>First</option><option>Second</option></select></label>
+  <label>Fixture identity <input id="identity" value="fixture-user"></label>
+  <div><button id="sign-in">Sign in</button> <button id="read">Read profile</button></div>
+  <output id="state" aria-live="polite"></output>
+  <a href="second.html">Second page</a>
+  <a href="second.html" target="_blank">Open related tab</a>
+</main>
+<script>
+  const output = document.querySelector("#state");
+  const identity = document.querySelector("#identity");
+  async function show() {
+    const cached = await (await caches.open("yab-fixture")).match("/identity");
+    const cacheValue = cached ? await cached.text() : "(empty)";
+    output.textContent = "Cookie " + (document.cookie || "(empty)") +
+      " | localStorage " + (localStorage.getItem("identity") || "(empty)") +
+      " | worker cache " + cacheValue;
+  }
+  document.querySelector("#sign-in").onclick = async () => {
+    const value = identity.value;
+    document.cookie = "fixture=" + encodeURIComponent(value) + "; Path=/; Max-Age=86400; SameSite=Lax";
+    localStorage.setItem("identity", value);
+    const worker = (await navigator.serviceWorker.ready).active;
+    const channel = new MessageChannel();
+    const stored = new Promise(resolve => { channel.port1.onmessage = resolve; });
+    worker.postMessage(value, [channel.port2]);
+    await stored;
+    await show();
+  };
+  document.querySelector("#read").onclick = show;
+  navigator.serviceWorker.register("fixture-worker.js");
+  show();
+</script>
+</body>
+</html>
