@@ -5,10 +5,10 @@ import Foundation
 // one, by the rules of Chromium's IDN spoof checker: one label that fails keeps
 // the whole host in xn-- form, so "аpple.com" with a Cyrillic а never reads
 // as Apple's.
-enum IDN {
+package enum IDN {
     /// The host as a person reads it: münchen.de for xn--mnchen-3ya.de, or
     /// the host as it came when any label of it is not safe to show.
-    static func shown(_ host: String) -> String {
+    package static func shown(_ host: String) -> String {
         guard host.range(of: "xn--", options: .caseInsensitive) != nil else { return host }
         let labels = host.split(separator: ".", omittingEmptySubsequences: false)
         let decoded = labels.map { label -> String? in
@@ -26,7 +26,7 @@ enum IDN {
 
     /// An address as the field and the rows say it, host first, the rest
     /// as it was: "xn--mnchen-3ya.de/rathaus" reads "münchen.de/rathaus".
-    static func shownAddress(_ text: String) -> String {
+    package static func shownAddress(_ text: String) -> String {
         guard text.range(of: "xn--", options: .caseInsensitive) != nil else { return text }
         let end = text.firstIndex { $0 == "/" || $0 == ":" || $0 == "?" || $0 == "#" } ?? text.endIndex
         return shown(String(text[..<end])) + text[end...]
@@ -39,7 +39,7 @@ enum IDN {
 
     /// One label's punycode, the part after xn--, decoded, or nil when it
     /// is not punycode or decodes to plain ASCII, which never needs it.
-    static func decode(_ encoded: Substring) -> String? {
+    package static func decode(_ encoded: Substring) -> String? {
         let input = Array(encoded.lowercased().unicodeScalars)
         guard !input.isEmpty, input.allSatisfy(\.isASCII) else { return nil }
         var output: [Unicode.Scalar] = []
@@ -146,7 +146,7 @@ enum IDN {
     }
 
     /// Whether a decoded label is safe to show, given the host's last label.
-    static func safe(_ label: String, tld: String) -> Bool {
+    package static func safe(_ label: String, tld: String) -> Bool {
         // A label written in its stored form already: lowercase, composed,
         // nothing that folds into something else (fullwidth, ligatures).
         guard !label.isEmpty, label == label.precomposedStringWithCanonicalMapping else { return false }

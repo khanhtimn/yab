@@ -88,11 +88,13 @@ struct Space: Codable, Identifiable, Equatable {
     }
 
     /// The first space: the session and the store there were before spaces.
-    static let firstID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+    static let firstID = WebsiteProfileMembership.defaultID
     var isFirst: Bool { id == Space.firstID }
 
     /// Stable logical profile identity; its Space may have been deleted.
-    var profileID: UUID { ownSignIns ? signInWith ?? id : Self.firstID }
+    var profileID: UUID {
+        WebsiteProfileMembership(id: id, ownSignIns: ownSignIns, signInWith: signInWith).profileID
+    }
 
     static func ownProfile(for space: Space, among spaces: [Space], fresh: UUID = UUID()) -> UUID {
         spaces.contains { $0.id != space.id && $0.profileID == space.profileID } ? fresh : space.profileID

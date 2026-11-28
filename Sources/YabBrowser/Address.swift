@@ -1,14 +1,19 @@
 import Foundation
 
-// What you type has to be a place. There is no search here, so this either
-// hands back a URL or hands back nothing, and nothing is worth saying out
-// loud, because the alternative is a browser that silently does something else
-// with your keystrokes.
-enum Address {
+// The address field takes an address as typed and sends words to the
+// chosen search engine.
+package enum Address {
+    package static let diaryScheme = "yab"
+    package static let artifactScheme = "yab-artifact"
+    package static let defaultSearchTemplate = "https://www.google.com/search?q=%s"
+    private static let searchMark = "YABSEARCHWORDS"
+    private static let unreserved = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+    )
     /// Schemes the window can show itself. Anything else typed with a scheme,
     /// mailto:, a custom app link, is somebody else's job and gets refused
     /// here rather than opening a blank tab.
-    private static let ours: Set<String> = ["http", "https", "file", "about", "data", "chrome", DiaryPage.scheme, ArtifactPages.scheme]
+    private static let ours: Set<String> = ["http", "https", "file", "about", "data", "chrome", diaryScheme, artifactScheme]
 
     /// Words a scheme is spelled with: tel:911 or javascript:1 is never a
     /// machine called tel.
@@ -27,14 +32,16 @@ enum Address {
     /// `names`: a bare name with a port, nas:5000, counts. It is the one
     /// kind of address that reads as words too, so the field that takes it
     /// still offers the search (isBareName).
-    static func url(from typed: String) -> URL? { url(from: typed, names: true) }
+    package static func url(from typed: String) -> URL? { url(from: typed, names: true) }
 
-    static func url(from typed: String, names: Bool) -> URL? {
+    package static func url(from typed: String, names: Bool) -> URL? {
+        url(from: typed, names: names, resolvePath: PlatformAddressPath.resolve)
+    }
+
+    package static func url(from typed: String, names: Bool, resolvePath: (String) -> URL?) -> URL? {
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
-        // A path on this Mac is a file, spaces
-        // in its names and all. It is never sent off as a search.
-        if let file = file(text) { return file }
+        if let file = resolvePath(text) { return file }
         guard !text.contains(" ") else { return nil }
 
         // Written with a scheme, it is taken at its word.
@@ -66,12 +73,26 @@ enum Address {
         return ascii(URL(string: (isLocal(host) ? "http://" : "https://") + text))
     }
 
+    package static func destination(for typed: String, searchTemplate: @autoclosure () -> String) -> URL? {
+        url(from: typed) ?? searchURL(for: typed, template: searchTemplate())
+    }
+
+    package static func searchURL(for text: String, template: String) -> URL? {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Escape the query as words and the rest of the template as an address.
+        guard !words.isEmpty,
+              let escaped = words.addingPercentEncoding(withAllowedCharacters: unreserved),
+              let base = URL(string: template.replacingOccurrences(of: "%s", with: searchMark))?.absoluteString
+        else { return nil }
+        return URL(string: base.replacingOccurrences(of: searchMark, with: escaped))
+    }
+
     /// What the field finished, read back as an address. History names a
     /// place without its scheme, and without a port that is the scheme's own
     /// (`History.key`), so the words alone lose them: `place`, the one they
     /// finished, gives a bare name its address and a server its scheme and
     /// port back.
-    static func finished(_ words: String, place: URL?) -> URL? {
+    package static func finished(_ words: String, place: URL?) -> URL? {
         guard let url = url(from: words) else { return place }
         func bare(_ host: String?) -> String? { host.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } }
         guard let place, let port = place.port, url.port == nil || url.port == port, bare(url.host()) == bare(place.host()),
@@ -90,20 +111,9 @@ enum Address {
         return URL(string: url.absoluteString) ?? url
     }
 
-    /// /Users/… or ~/…, whether or not it is there: a missing file is the
-    /// page's own error, not a search for its path. //host is not a path.
-    private static func file(_ text: String) -> URL? {
-        var path = text
-        if path == "~" || path.hasPrefix("~/") {
-            path = FileManager.default.homeDirectoryForCurrentUser.path + path.dropFirst()
-        }
-        guard path.hasPrefix("/"), !path.hasPrefix("//") else { return nil }
-        return URL(fileURLWithPath: path).standardizedFileURL
-    }
-
     /// Taken as a place only by the bare name rule: the field goes there
     /// on Return and offers the search as well.
-    static func isBareName(_ typed: String) -> Bool {
+    package static func isBareName(_ typed: String) -> Bool {
         url(from: typed, names: false) == nil && url(from: typed) != nil
     }
 
@@ -122,7 +132,7 @@ enum Address {
 
     /// This Mac, and the network it is on: localhost, the loopback and
     /// private and shared addresses, a .local or Tailscale name, a bare name.
-    static func isLocal(_ host: String) -> Bool {
+    package static func isLocal(_ host: String) -> Bool {
         if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") || host.hasSuffix(".ts.net") { return true }
         if host.hasPrefix("[") {
             // Loopback, link-local fe80::/10, unique local fc00::/7.
@@ -180,9 +190,9 @@ enum Address {
     /// What the tab says before the page has told us its title: the address,
     /// with the parts nobody reads taken off, the port too unless asked for.
     /// History keeps a port that isn't the scheme's own (History.key).
-    static func pretty(_ url: URL) -> String { pretty(url, port: false) }
+    package static func pretty(_ url: URL) -> String { pretty(url, port: false) }
 
-    static func pretty(_ url: URL, port: Bool, keepingWWW: Bool = false) -> String {
+    package static func pretty(_ url: URL, port: Bool, keepingWWW: Bool = false) -> String {
         guard let host = url.host() else { return url.absoluteString }
         var bare = !keepingWWW && host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
         // An IPv6 address keeps its brackets, or its colons read as a port's.
@@ -195,13 +205,13 @@ enum Address {
     /// The address as it is read, in the field's rows and wherever a page is
     /// named by it: pretty, with its host decoded from punycode when that is
     /// safe (IDN). Never a key: History keeps pretty's xn-- form.
-    static func shown(_ url: URL) -> String { IDN.shownAddress(pretty(url)) }
+    package static func shown(_ url: URL) -> String { IDN.shownAddress(pretty(url)) }
 
     /// What ⌘L puts in the field: the pretty address with nothing that
     /// takes you somewhere left off, the port, the query and the fragment
     /// stay, so Return on it, or an edit of it, is the same page and not
     /// its bare path, or localhost's other server.
-    static func whole(_ url: URL) -> String {
+    package static func whole(_ url: URL) -> String {
         guard url.host() != nil else { return url.absoluteString }
         var text = IDN.shownAddress(pretty(url, port: true, keepingWWW: true))
         if let query = url.query(), !query.isEmpty { text += "?" + query }

@@ -12,7 +12,7 @@ The matrix names the outcomes to verify. The accepted Windows equivalents and re
 
 | Workflow | First-release evidence to collect |
 | --- | --- |
-| Address and commands | Resolve a URL and search terms correctly, keep a local file path local, and find an available command with the expected order, state, and shortcut. Recover field focus from a page input. [Address rules](../Sources/Fast/Address.swift) · [Command composition](../Sources/Fast/Browser.swift) |
+| Address and commands | Resolve a URL and search terms correctly, keep a local file path local, and find an available command with the expected order, state, and shortcut. Recover field focus from a page input. [Address rules](../Sources/YabBrowser/Address.swift) · [Command composition](../Sources/Fast/Browser.swift) |
 | Spaces, tabs, and splits | Keep each space's tab rows separate. Move tabs and splits, keep pins and folders, and restore rows and selection across relaunch. [Space switching](space-switching.md) · [Session entries](../Sources/Fast/Session.swift) |
 | Website profiles and private sessions | Share sign-ins between member spaces and isolate independent profiles. Keep a shared profile after removing its originating space. Test related private tabs, last-close teardown, and the absence of private history or restore state. [Profile tests](../Tests/FastTests/SpaceProfileTests.swift) · [Extensions and sign-ins](extensions-sign-ins.md) |
 | Extensions and DevTools | Install a signed Chrome Web Store extension, use its popup on the right tab, update it with a new grant prompt, and disable or remove it. Test private opt-in and extension identity behavior where applicable. [Chromium features](chromium-features.md) · [Extensions and sign-ins](extensions-sign-ins.md) |

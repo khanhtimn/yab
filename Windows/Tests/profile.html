@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Website profile fixture</title>
+<style>
+  :root { color-scheme: light dark; font: 16px system-ui; }
+  body { margin: 24px; }
+</style>
+<h1></h1>
+<dl>
+  <dt>Cookie</dt><dd id="cookie"></dd>
+  <dt>Local storage</dt><dd id="storage"></dd>
+</dl>
+<script>
+  const mode = new URLSearchParams(location.search).get("mode");
+  document.title = document.querySelector("h1").textContent = {
+    write: "Work website profile",
+    read: "Shared website profile",
+    retired: "Retired page",
+    current: "Replacement page",
+    separate: "Separate website profile"
+  }[mode] || "Website profile fixture";
+  if (mode === "write") {
+    document.cookie = "fixture=fixture-user; Path=/; SameSite=Lax";
+    localStorage.setItem("identity", "fixture-user");
+  }
+  document.querySelector("#cookie").textContent = document.cookie || "(empty)";
+  document.querySelector("#storage").textContent = localStorage.getItem("identity") || "(empty)";
+</script>
+</html>
