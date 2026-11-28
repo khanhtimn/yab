@@ -42,6 +42,7 @@ short-lived for it:
 - [docs/column-appkit.md](column-appkit.md): the column's rows, pins and space name on AppKit and Core Animation, each space a page of its own kept alive, its rows reusable cells, the row of spaces sliding the live pages; the switch, what replaces what, and the evals that hold it to the SwiftUI column.
 - [docs/space-switching.md](space-switching.md): Arc's space switching measured frame by frame, one row of space pages a column wide, half the fingers, one spring of a fifth of a second, and how Yab's column now does the same in Core Animation.
 - [docs/page-engine.md](page-engine.md): the page engine seam, its current migration boundary, and the contract another engine must implement.
+- The Windows port's [release bar](windows-port-release.md), [Mac parity matrix](windows-port-parity.md), [shared Swift boundary](windows-port-boundary.md), and [engine comparison](windows-port-engine.md).
 - [docs/chromium-network.md](chromium-network.md): what Chromium would call by itself, and what stops each.
 - [docs/chromium-features.md](chromium-features.md): navigation policy, Shield, boosts, userscripts and tools on a Chromium tab, and the honest limits.
 - [docs/chromium-switch.md](chromium-switch.md): the default engines, and what crosses between WebKit and Chromium: cookies, a live page, origin storage, extensions.
