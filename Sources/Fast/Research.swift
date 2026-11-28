@@ -60,10 +60,10 @@ extension Engine {
     private static func own(_ url: URL, parts: URLComponents, custom: String) -> String? {
         let template = custom.trimmingCharacters(in: .whitespacesAndNewlines)
         guard accepts(template),
-              let shape = URLComponents(string: template.replacingOccurrences(of: "%s", with: mark)),
+              let shape = URLComponents(string: template.replacingOccurrences(of: "%s", with: Address.searchMark)),
               shape.host?.lowercased() == parts.host?.lowercased(),
               shape.path.lowercased() == parts.path.lowercased(),
-              let name = shape.queryItems?.first(where: { $0.value == mark })?.name
+              let name = shape.queryItems?.first(where: { $0.value == Address.searchMark })?.name
         else { return nil }
         return value(name, in: parts)
     }

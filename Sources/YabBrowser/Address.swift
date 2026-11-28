@@ -6,7 +6,8 @@ package enum Address {
     package static let diaryScheme = "yab"
     package static let artifactScheme = "yab-artifact"
     package static let defaultSearchTemplate = "https://www.google.com/search?q=%s"
-    private static let searchMark = "YABSEARCHWORDS"
+    /// Stands in for `%s` when a search template is parsed as a URL.
+    package static let searchMark = "YABSEARCHWORDS"
     private static let unreserved = CharacterSet(
         charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
     )
