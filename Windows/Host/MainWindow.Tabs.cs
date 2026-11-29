@@ -86,6 +86,7 @@ public sealed partial class MainWindow
             }
         }
         var selectedTab = row.Tabs.FirstOrDefault(tab => tab.Surface.TabID == row.SelectedTabID);
+        RenderPrivateIndicator(selectedTab);
         foreach (var (item, button) in items.Zip(TabRow.Children.OfType<ToggleButton>()))
         {
             string label;
@@ -100,8 +101,13 @@ public sealed partial class MainWindow
             {
                 var tab = row.Tabs.Single(tab => tab.Surface.TabID == item.ID);
                 var title = TabLabel(tab);
-                label = IsPinned(tab) ? $"📌 {title}" : title;
-                AutomationProperties.SetName(button, title);
+                label = IsPinned(tab) ? $"📌 {title}" :
+                    tab.Privacy == BrowserTabPrivacy.Private && tab.Url is not null ? $"Private · {title}" : title;
+                AutomationProperties.SetName(button, tab.Privacy == BrowserTabPrivacy.Private ? label : title);
+                if (tab.Privacy == BrowserTabPrivacy.Private)
+                    button.BorderBrush = PrivateBadge.Background;
+                else
+                    button.ClearValue(Control.BorderBrushProperty);
                 button.IsChecked = item.ID == row.SelectedTabID;
             }
             if (!Equals(button.Content, label))
@@ -112,7 +118,8 @@ public sealed partial class MainWindow
     }
 
     private static string TabLabel(BrowserTab tab) =>
-        tab.Name ?? (!string.IsNullOrWhiteSpace(tab.Title) ? tab.Title : tab.Url ?? "New Tab");
+        tab.Name ?? (!string.IsNullOrWhiteSpace(tab.Title) ? tab.Title :
+            tab.Url ?? (tab.Privacy == BrowserTabPrivacy.Private ? "New Private Tab" : "New Tab"));
 
     private ToggleButton MakeTabButton(Guid tabID)
     {
@@ -131,9 +138,14 @@ public sealed partial class MainWindow
             menu.Items.Clear();
             if (ActiveRow is not { } row || presented is not { } snapshot)
                 return;
-            if (placement && row.Tabs.FirstOrDefault(tab => tab.Surface.TabID == tabID) is { } tab &&
-                AddPlacementItems(menu, row, tab) && (moves || splits))
-                menu.Items.Add(new MenuFlyoutSeparator());
+            var tab = row.Tabs.FirstOrDefault(tab => tab.Surface.TabID == tabID);
+            if (placement && tab is not null)
+            {
+                if (tab.Privacy == BrowserTabPrivacy.Private)
+                    menu.Items.Add(SessionMenuItem("New Related Private Tab", () => NewPrivateTabAsync(tab.Surface)));
+                else if (AddPlacementItems(menu, row, tab) && (moves || splits))
+                    menu.Items.Add(new MenuFlyoutSeparator());
+            }
             var move = new MenuFlyoutSubItem { Text = "Move to Space" };
             AutomationProperties.SetAutomationId(move, "MoveToSpaceMenu");
             foreach (var target in snapshot.Rows.Where(space => space.ID != row.ID))
@@ -171,6 +183,14 @@ public sealed partial class MainWindow
                 }
                 if (splitWith.Items.Count > 0)
                     menu.Items.Add(splitWith);
+            }
+            if (placement && tab is not null)
+            {
+                if (menu.Items.Count > 0)
+                    menu.Items.Add(new MenuFlyoutSeparator());
+                var closeTab = SessionMenuItem("Close Tab", () => CloseTabAsync(tabID));
+                closeTab.KeyboardAcceleratorTextOverride = "Ctrl+W";
+                menu.Items.Add(closeTab);
             }
         };
         return menu;

@@ -3,6 +3,92 @@ import Testing
 import YabBrowser
 
 struct BrowserSessionTests {
+    @Test func aPrivateWindowAlwaysOpensPrivatePagesAndHasNoSavedRows() throws {
+        let window = UUID()
+        var session = try #require(BrowserSession(windowID: window, spaces: [
+            .init(id: WebsiteProfileMembership.defaultID, ownSignIns: false)
+        ], privateOnly: true))
+        let first = try #require(session.update(for: window))
+        #expect(first.snapshot.rows[0].tabs.map(\.privacy) == [.private])
+        let next = try #require(session.perform(in: window) { $0.newTab(text: "https://example.net/private") })
+        #expect(next.snapshot.rows[0].tabs.map(\.privacy) == [.private, .private])
+        _ = session.perform(in: window) { $0.closeTab(first.selection.surface.tabID) }
+        _ = session.perform(in: window) { $0.closeTab(next.selection.surface.tabID) }
+        let submitted = try #require(session.perform(in: window) { $0.submit("https://example.net/another") })
+        #expect(submitted.snapshot.rows[0].tabs.map(\.privacy) == [.private])
+        #expect(session.saved.windows.isEmpty)
+        let openedInSession = session.openWindow(UUID())
+        #expect(!openedInSession)
+    }
+
+    @Test func relatedPrivateTabsInheritOnlyFromALiveSource() throws {
+        let window = UUID()
+        var session = try #require(BrowserSession(windowID: window, spaces: [.init(id: UUID(), ownSignIns: false)]))
+        let root = try #require(session.perform(in: window) { $0.newTab(privacy: .private) }).selection
+        let id = try #require(root.privateSessionID)
+        let unrelated = try #require(session.perform(in: window) { $0.newTab() }).selection
+        let unrelatedID = try #require(unrelated.privateSessionID)
+        #expect(unrelatedID != id)
+
+        let child = try #require(session.perform(in: window) {
+            $0.openFrom(root.surface, url: "http://127.0.0.1/related")
+        })
+        #expect(child.selection.privateSessionID == id)
+        #expect(child.navigations.map(\.surface) == [child.selection.surface])
+        #expect(child.snapshot.rows[0].tabs.map(\.privateSessionID) == [nil, id, unrelatedID, id])
+
+        let afterClose = try #require(session.perform(in: window) { $0.closeTab(root.surface.tabID) })
+        #expect(afterClose.selection.privateSessionID == id)
+        let refused = try #require(session.perform(in: window) {
+            $0.openFrom(root.surface, url: "http://127.0.0.1/retired")
+        })
+        #expect(!refused.accepted && refused.navigations.isEmpty)
+        #expect(refused.snapshot.rows[0].tabs.map(\.privateSessionID) == [nil, unrelatedID, id])
+        let lastClose = try #require(session.perform(in: window) { $0.closeTab(child.selection.surface.tabID) })
+        #expect(lastClose.snapshot.rows[0].tabs.map(\.privateSessionID) == [nil, unrelatedID])
+    }
+
+    @Test func privatePagesKeepTheirSessionWhenMovingBetweenProfiles() throws {
+        let first = UUID(), second = UUID()
+        var browser = try #require(BrowserModel(spaces: [
+            .init(id: first, ownSignIns: false), .init(id: second, ownSignIns: true)
+        ]))
+        let root = browser.newTab(privacy: .private).selection
+        let sessionID = try #require(root.privateSessionID)
+        let moved = browser.moveTab(root.surface.tabID, to: second)
+        #expect(moved.navigations.isEmpty)
+        let parkedSource = browser.openFrom(root.surface)
+        #expect(!parkedSource.accepted)
+        _ = browser.selectSpace(second)
+        #expect(browser.selection.surface == root.surface && browser.selection.privateSessionID == sessionID)
+        let related = browser.openFrom(root.surface)
+        #expect(related.selection.privateSessionID == sessionID)
+        #expect(related.selection.surface != root.surface && related.navigations.isEmpty)
+    }
+
+    @Test func aPageLinkRequiresTheCurrentPrivateDocument() throws {
+        var browser = try #require(BrowserModel(spaces: [.init(id: UUID(), ownSignIns: false)]))
+        let root = browser.newTab(privacy: .private).selection
+        commit("http://127.0.0.1/source", on: root.surface, in: &browser)
+        let address = "http://127.0.0.1/related"
+        let link = PageObservation(kind: .openLink, surface: root.surface, navigationID: 1, url: address)
+
+        let next = browser.observe(.init(kind: .started, surface: root.surface, navigationID: 2))
+        #expect(next.accepted && !browser.observe(link).accepted)
+        let failed = browser.observe(.init(kind: .completed, surface: root.surface, navigationID: 2))
+        #expect(failed.accepted)
+        #expect(!browser.observe(.init(kind: .openLink, surface: root.surface, navigationID: 2, url: address)).accepted)
+        #expect(!browser.observe(link).accepted)
+
+        let replacement = browser.replaceSurface().selection
+        #expect(replacement.privateSessionID == root.privateSessionID)
+        commit("http://127.0.0.1/source", on: replacement.surface, in: &browser)
+        #expect(!browser.observe(link).accepted)
+        let related = browser.observe(.init(kind: .openLink, surface: replacement.surface, navigationID: 1, url: address))
+        #expect(related.accepted && related.selection.privateSessionID == root.privateSessionID)
+        #expect(related.navigations.map(\.url) == [address])
+    }
+
     @Test func aNewWindowUsesItsSourceSpaceAndAClosedWindowIsRemoved() throws {
         let first = UUID(), second = UUID(), home = UUID(), separate = UUID()
         var session = try #require(BrowserSession(windowID: first, spaces: [

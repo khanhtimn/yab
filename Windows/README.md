@@ -46,6 +46,17 @@ Spaces using the default website profile share pins within each window. Kept tab
 
 The session fixture uses the tab and folder menus, Address commands, and Ctrl+N with a fresh profile. It restarts the process with the same session file and checks tab IDs and order, shared pins, independent kept pages, nested folders, the rendered split proportions, and an empty selection after relaunch.
 
+## Private browsing
+
+Space options opens a new private tab or private window. Ctrl+Shift+N opens a private window from the native controls. A new private tab starts an independent session. Use **New Related Private Tab** in a private tab's menu, or follow a link that opens a tab, to share the source tab's temporary website state. Use **Close Tab** or Ctrl+W from the native controls to close the active tab. The final related close releases the private session.
+
+WebView2 uses an InPrivate controller for each private page, with one profile name per related session. The stock CEF fixture shares an off-the-record request context with an empty cache path. Swift excludes private tabs and their navigation from ordinary history and Windows session restore.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Private
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Private -Engine cef
+
+The fixture drives the private tab menu and a real page link, checks cookies and local storage in regular and independent private sessions, probes the retired context after last close, and restarts with a mixed split on disk. The WebView2 run also opens and closes a private-only window through native shortcuts.
+
 ## Compare the two engines
 
 Run on an unlocked desktop, one fixture at a time.
@@ -87,6 +98,8 @@ Key native pages by the whole `surface` (tab ID and generation). Show the snapsh
 - `createSpace` takes `name` and `ownSignIns` and selects the new empty Space. With `ownSignIns: false`, the new Space uses the current website profile. `selectSpace` and `removeSpace` take `spaceID`.
 - `moveTab` takes `tabID` in the current row and destination `spaceID`. It moves both members of a split together and keeps the current Space. `undoMove` returns to the source Space and undoes the latest move. Crossing profiles creates fresh surfaces with the carried page addresses.
 - `observe` takes an observation carrying `kind`, `surface`, `navigationID`, and optional `url` and `title`. Parked pages can still report navigation. `focusSurface` takes a `surface` and accepts focus only for a current visible pane.
+
+- `newTab` with `privacy: "private"` begins an independent private session. `openFrom` takes a live private `surface` and optional `text` address. An `openLink` observation from the visible committed private document carries its navigation ID and target URL. Related private pages share a `privateSessionID` on the selected page and in each tab entry. The native engine retires a private context after closing its last surface. Create with `privateOnly: true` for an in-memory window whose tabs are always private.
 
 - `offers` takes the current text, surface, and native command capabilities. It returns ordered offers and an offer context without starting navigation or running a command.
 - `activateOffer` takes the current text, surface, and capabilities, plus the original context and the chosen offer. It recomposes the offers and rejects stale input, navigation, or capability state. An accepted activation returns `navigateTo` or a `commandEffect` tied to the current surface.

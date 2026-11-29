@@ -5,7 +5,8 @@ namespace YabWindows;
 
 internal sealed record SpaceMembership(Guid ID, bool OwnSignIns, Guid? SignInWith = null, string? Name = null);
 internal sealed record PageSurface(Guid TabID, ulong Generation);
-internal sealed record BrowserSelection(Guid WindowID, Guid SpaceID, Guid ProfileID, PageSurface Surface, string? Url, string? Title);
+internal sealed record BrowserSelection(Guid WindowID, Guid SpaceID, Guid ProfileID, PageSurface Surface, string? Url,
+                                        string? Title, Guid? PrivateSessionID = null);
 internal sealed record BrowserSnapshot(Guid ActiveSpaceID, BrowserRow[] Rows, PageSurface[] VisibleSurfaces, bool CanUndoMove);
 internal sealed record BrowserRow(Guid ID, string Name, Guid ProfileID, BrowserTab[] Tabs, Guid? SelectedTabID,
                                   BrowserSplit[] Splits, BrowserFolder[] Folders);
@@ -14,7 +15,7 @@ internal enum BrowserTabPrivacy { Regular, Private, Agent }
 internal sealed record BrowserFolder(Guid ID, string Name, Guid? ParentID, bool Open, string? CustomMark, string? Color);
 internal sealed record BrowserTab(PageSurface Surface, string? Url, string? Title, BrowserTabPlacement Placement,
                                   BrowserTabPrivacy Privacy, bool CanPlace, Guid? MirrorID, Guid? FolderID, string? Pin,
-                                  string? Name, string? CustomMark, string? Home, string? HomeTitle);
+                                  string? Name, string? CustomMark, string? Home, string? HomeTitle, Guid? PrivateSessionID = null);
 internal sealed record BrowserSplit(Guid ID, Guid FirstTabID, Guid SecondTabID, double Share)
 {
     public bool Contains(Guid tabID) => FirstTabID == tabID || SecondTabID == tabID;
@@ -26,7 +27,7 @@ internal sealed record BrowserUpdate(BrowserSelection Selection, BrowserSnapshot
                                      ulong SessionRevision = 0);
 internal sealed record PageObservation(string Kind, PageSurface Surface, ulong NavigationID, string? Url = null, string? Title = null);
 internal sealed record BrowserCapabilities(bool CanReload = false, bool CanFullScreen = false, bool IsFullScreen = false,
-                                           bool CanOpenWindow = false);
+                                           bool CanOpenWindow = false, bool CanOpenPrivateWindow = false);
 internal sealed record BrowserOfferContext(string Text, PageSurface Surface, ulong? NavigationID, bool IsNavigating);
 internal sealed record BrowserFieldOffers(BrowserOfferContext Context, BrowserOffer[] Offers);
 internal sealed record BrowserOffer(string Kind, string Label, string? Url, BrowserCommandOffer? Command);
@@ -46,8 +47,8 @@ internal sealed partial class BrowserBridge : IDisposable
     private readonly Guid windowID;
     private readonly bool ownsSession;
 
-    internal BrowserBridge(Guid windowID, SpaceMembership[]? spaces, string? searchTemplate = null)
-        : this(new Session(windowID, spaces, searchTemplate, null, null), windowID, ownsSession: true) { }
+    internal BrowserBridge(Guid windowID, SpaceMembership[]? spaces, string? searchTemplate = null, bool privateOnly = false)
+        : this(new Session(windowID, spaces, searchTemplate, null, null, privateOnly), windowID, ownsSession: true) { }
 
     private BrowserBridge(Session session, Guid windowID, bool ownsSession)
     {
@@ -70,6 +71,8 @@ internal sealed partial class BrowserBridge : IDisposable
     internal BrowserUpdate ReplaceSurface() => Apply(new { operation = "replaceSurface" });
     internal BrowserUpdate Observe(PageObservation observation) => Apply(new { operation = "observe", observation });
     internal BrowserUpdate NewTab() => Apply(new { operation = "newTab" });
+    internal BrowserUpdate NewPrivateTab(string? text = null) => Apply(new { operation = "newTab", privacy = "private", text });
+    internal BrowserUpdate OpenRelatedPrivateTab(PageSurface surface) => Apply(new { operation = "openFrom", surface });
     internal BrowserUpdate SelectTab(Guid tabID) => Apply(new { operation = "selectTab", tabID });
     internal BrowserUpdate FocusSurface(PageSurface surface) => Apply(new { operation = "focusSurface", surface });
     internal BrowserUpdate SplitTabs(Guid firstTabID, Guid secondTabID) => SplitTabs(firstTabID, secondTabID, 0.5);
@@ -121,14 +124,15 @@ internal sealed partial class BrowserBridge : IDisposable
         internal event Action<Guid>? Changed;
 
         internal Session(Guid windowID, SpaceMembership[]? spaces, string? searchTemplate, BrowserSessionStore? store,
-                         BrowserSessionStore.Saved? saved)
+                         BrowserSessionStore.Saved? saved, bool privateOnly = false)
         {
             if (AbiVersion() != 1)
                 throw new InvalidOperationException("Unsupported Yab browser ABI.");
             this.store = store;
             windows = saved?.WindowIDs.ToList() ?? [windowID];
             revision = saved?.Revision ?? 0;
-            var input = JsonSerializer.SerializeToUtf8Bytes(new { windowID = windows[0], spaces, searchTemplate, session = saved?.Payload }, Json);
+            var input = JsonSerializer.SerializeToUtf8Bytes(
+                new { windowID = windows[0], spaces, searchTemplate, session = saved?.Payload, privateOnly }, Json);
             handle = Create(input, input.Length);
             if (handle == 0)
                 throw new InvalidOperationException("Could not create the Yab browser model.");

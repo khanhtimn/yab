@@ -59,6 +59,8 @@ public sealed partial class MainWindow
         AddFieldShortcut(VirtualKey.F11, VirtualKeyModifiers.None, "full screen");
         AddFieldShortcut(VirtualKey.T, VirtualKeyModifiers.Control, "new tab");
         AddFieldShortcut(VirtualKey.N, VirtualKeyModifiers.Control, "new window");
+        AddFieldShortcut(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, "new private window");
+        AddFieldShortcut(VirtualKey.W, VirtualKeyModifiers.Control, "close tab");
     }
 
     private void AddFieldShortcut(VirtualKey key, VirtualKeyModifiers modifiers, string command)
@@ -153,7 +155,8 @@ public sealed partial class MainWindow
         new(AddressBox.IsEnabled && page is not null && selection.Url is not null,
             AddressBox.IsEnabled,
             AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen,
-            openWindow is not null);
+            openWindow is not null,
+            openPrivateWindow is not null);
 
     private BrowserFieldOffers? QueryField(string text)
     {
@@ -246,6 +249,18 @@ public sealed partial class MainWindow
                 break;
             case { ID: "newWindow" } effect when effect.Surface == surface:
                 openWindow?.Invoke();
+                break;
+            case { ID: "newPrivateWindow" } effect when effect.Surface == surface:
+                openPrivateWindow?.Invoke();
+                break;
+            case { ID: "newPrivateTab" } effect when effect.Surface == surface:
+                await NewPrivateTabAsync();
+                break;
+            case { ID: "newRelatedPrivateTab" } effect when effect.Surface == surface:
+                await NewPrivateTabAsync(effect.Surface);
+                break;
+            case { ID: "closeTab" } effect when effect.Surface == surface:
+                await CloseTabAsync(effect.Surface.TabID);
                 break;
             case { ID: "pinTab" or "unpinTab" or "keepTab" or "unkeepTab" } effect when effect.Surface == surface:
                 await SetTabPlacementAsync(effect.Surface.TabID, effect.ID);

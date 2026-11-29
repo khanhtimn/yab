@@ -24,6 +24,7 @@
     <Compile Include="../Tests/BrowserFixture.cs" Link="BrowserFixture.cs" />
     <Compile Include="../Tests/BrowserMoveFixture.cs" Link="BrowserMoveFixture.cs" />
     <Compile Include="../Tests/BrowserSessionFixture.cs" Link="BrowserSessionFixture.cs" />
+    <Compile Include="../Tests/BrowserPrivateFixture.cs" Link="BrowserPrivateFixture.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(YabFixture)' != 'true'">
     <Compile Remove="CefEngine.cs" />

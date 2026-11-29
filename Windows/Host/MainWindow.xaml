@@ -33,6 +33,11 @@
                         <MenuFlyoutItem x:Name="NewWindowMenuItem" Text="New Window"
                                         KeyboardAcceleratorTextOverride="Ctrl+N"
                                         AutomationProperties.AutomationId="NewWindowMenuItem" Click="OnNewWindowClicked"/>
+                        <MenuFlyoutItem x:Name="NewPrivateWindowMenuItem" Text="New Private Window"
+                                        KeyboardAcceleratorTextOverride="Ctrl+Shift+N"
+                                        AutomationProperties.AutomationId="NewPrivateWindowMenuItem" Click="OnNewPrivateWindowClicked"/>
+                        <MenuFlyoutItem Text="New Private Tab" AutomationProperties.AutomationId="NewPrivateTabMenuItem"
+                                        Click="OnNewPrivateTabClicked"/>
                         <MenuFlyoutItem Text="New Folder…" AutomationProperties.AutomationId="NewFolderMenuItem"
                                         Click="OnNewFolderClicked"/>
                         <MenuFlyoutSeparator/>
@@ -53,10 +58,21 @@
                         Click="OnNewTabClicked"/>
             </StackPanel>
         </ScrollViewer>
-        <TextBox x:Name="AddressBox" Grid.Row="2" Margin="8" IsEnabled="False"
-                 AutomationProperties.Name="Address" AutomationProperties.AutomationId="Address"
-                 PreviewKeyDown="OnAddressKeyDown" TextChanged="OnAddressTextChanged"
-                 SizeChanged="OnAddressSizeChanged" />
+        <Grid Grid.Row="2" Margin="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border x:Name="PrivateBadge" Visibility="Collapsed" VerticalAlignment="Center"
+                    Background="{ThemeResource AccentFillColorSecondaryBrush}" CornerRadius="4"
+                    Padding="7,3" Margin="0,0,6,0">
+                <TextBlock Text="Private" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}"/>
+            </Border>
+            <TextBox x:Name="AddressBox" Grid.Column="1" IsEnabled="False"
+                     AutomationProperties.Name="Address" AutomationProperties.AutomationId="Address"
+                     PreviewKeyDown="OnAddressKeyDown" TextChanged="OnAddressTextChanged"
+                     SizeChanged="OnAddressSizeChanged"/>
+        </Grid>
         <Grid x:Name="PagePanel" Grid.Row="3" ColumnSpacing="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="FirstPane" Width="*"/>

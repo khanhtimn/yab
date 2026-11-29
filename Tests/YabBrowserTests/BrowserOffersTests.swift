@@ -3,6 +3,34 @@ import Testing
 import YabBrowser
 
 struct BrowserOffersTests {
+    @Test func privateActionsRankFirstAndFollowTheActiveTab() throws {
+        var browser = try #require(BrowserModel(spaces: [.init(id: WebsiteProfileMembership.defaultID, ownSignIns: false)]))
+        let regular = browser.selection.surface
+        let capabilities = BrowserCapabilities(canOpenPrivateWindow: true)
+        let privateWindow = browser.offers(for: "open private window", on: regular, capabilities: capabilities)
+        #expect(privateWindow.field?.offers.first?.command?.shortcut == "Ctrl+Shift+N")
+        #expect(browser.offers(for: "new related private tab", on: regular, capabilities: capabilities)
+            .field?.offers.first?.kind == .search)
+        #expect(browser.observe(.init(kind: .started, surface: regular, navigationID: 1)).accepted)
+        #expect(browser.observe(.init(kind: .completed, surface: regular, navigationID: 1,
+                                     url: "https://example.net/private-tabs", title: "New Private Tab Guide")).accepted)
+        let newTab = browser.offers(for: "new private tab", on: regular, capabilities: capabilities)
+        #expect(newTab.field?.offers.map(\.kind) == [.command, .history, .search])
+        #expect(newTab.field?.offers.first?.command?.id == .newPrivateTab)
+
+        let privateTab = browser.newTab(privacy: .private).selection.surface
+        let related = try #require(browser.offers(for: "new related private tab", on: privateTab,
+                                                 capabilities: capabilities).field)
+        #expect(related.offers.first?.command?.id == .newRelatedPrivateTab)
+        let close = browser.offers(for: "close current tab", on: privateTab, capabilities: capabilities)
+        #expect(close.field?.offers.first?.command?.shortcut == "Ctrl+W")
+        let offer = try #require(related.offers.first)
+        _ = browser.selectTab(regular.tabID)
+        let stale = browser.activateOffer(offer, from: related.context, text: "new related private tab",
+                                          on: privateTab, capabilities: capabilities)
+        #expect(!stale.accepted)
+    }
+
     @Test func sessionCommandsRespectPlacementAndRankAheadOfMatchingHistory() throws {
         var browser = try #require(BrowserModel(spaces: [.init(id: WebsiteProfileMembership.defaultID, ownSignIns: false)]))
         let surface = browser.selection.surface

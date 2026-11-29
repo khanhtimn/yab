@@ -153,6 +153,40 @@ def exercise_session(dll):
         assert secondary["surface"]["tabID"] == mirror["surface"]["tabID"]
 
 
+def exercise_private_sessions(dll):
+    with closing(Browser(dll)) as browser:
+        regular = browser.command("submit", text="http://127.0.0.1/regular")["selection"]["surface"]
+        root = browser.command("newTab", privacy="private")["selection"]
+        session_id = root["privateSessionID"]
+        address = "http://127.0.0.1/private-only-marker"
+        child = browser.command("openFrom", surface=root["surface"], text=address)
+        assert child["selection"]["privateSessionID"] == session_id and child["navigateTo"] == address
+        surface = child["selection"]["surface"]
+        event = dict(surface=surface, navigationID=1, url=address, title="Private-only marker")
+        browser.command("observe", observation=dict(kind="started", **event))
+        browser.command("observe", observation=dict(kind="completed", **event))
+        browser.command("splitTabs", firstTabID=regular["tabID"], secondTabID=surface["tabID"])
+        row = browser.session()["windows"][0]["rows"][0]
+        assert [tab["id"] for tab in row["tabs"]] == [regular["tabID"]]
+        assert row["splits"] == [] and "selectedTabID" not in row
+        browser.command("closeTab", tabID=root["surface"]["tabID"])
+        browser.command("closeTab", tabID=surface["tabID"])
+        assert not browser.command("observe", observation=dict(kind="openLink", **event))["accepted"]
+        assert not browser.command("openFrom", surface=surface, text=address)["accepted"]
+        field = browser.command("offers", text="private-only marker", surface=regular)["field"]
+        assert all(offer["kind"] != "history" for offer in field["offers"])
+        fresh = browser.command("newTab", privacy="private")["selection"]
+        assert fresh["privateSessionID"] != session_id
+
+    with closing(Browser(dll, privateOnly=True)) as browser:
+        blank = browser.reply()["selection"]
+        assert blank["privateSessionID"]
+        browser.command("closeTab", tabID=blank["surface"]["tabID"])
+        submitted = browser.command("submit", text="http://127.0.0.1/private-window")
+        assert submitted["selection"]["privateSessionID"] != blank["privateSessionID"]
+        assert browser.read_session(browser.handle, None, 0) == -1
+
+
 if __name__ == "__main__":
     bridge, runtime = map(Path, sys.argv[1:])
     with os.add_dll_directory(str(runtime.resolve())):
@@ -160,4 +194,5 @@ if __name__ == "__main__":
         exercise(dll)
         exercise_moves(dll)
         exercise_session(dll)
-    print("Windows browser ABI v1 offers, moves, session restore, and compatibility passed.")
+        exercise_private_sessions(dll)
+    print("Windows browser ABI v1 offers, moves, session restore, and private sessions passed.")

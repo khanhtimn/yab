@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using System.Runtime.InteropServices;
 
@@ -9,8 +10,11 @@ public sealed partial class MainWindow : Window
     private readonly BrowserBridge browser;
     private readonly IPageEngine engine;
     private readonly Action? openWindow;
+    private readonly Action? openPrivateWindow;
     private readonly Dictionary<PageSurface, ILivePage> pages = new();
     private readonly Dictionary<PageSurface, string> pendingNavigations = new();
+    private readonly Queue<PageObservation> pendingLinks = new();
+    private HashSet<Guid> privateSessions = [];
     private ILivePage? page;
     private PageSurface? surface;
     private BrowserSnapshot? presented;
@@ -23,13 +27,22 @@ public sealed partial class MainWindow : Window
         : this(candidate, dataRoot, new BrowserBridge(Guid.NewGuid(), spaces, searchTemplate), fixtureOrigin) { }
 
     internal MainWindow(PageEngine candidate, string dataRoot, BrowserBridge browser, string? fixtureOrigin = null,
-                        Action? openWindow = null)
+                        Action? openWindow = null, Action? openPrivateWindow = null, bool privateOnly = false)
     {
         InitializeComponent();
         Directory.CreateDirectory(dataRoot);
         this.browser = browser;
         this.openWindow = openWindow;
+        this.openPrivateWindow = openPrivateWindow;
+        IsPrivateOnly = privateOnly;
         NewWindowMenuItem.IsEnabled = openWindow is not null;
+        NewPrivateWindowMenuItem.IsEnabled = openPrivateWindow is not null;
+        if (privateOnly)
+        {
+            Title = "Yab Dev (Private)";
+            SpaceControls.Visibility = Visibility.Collapsed;
+            AutomationProperties.SetName(NewTabButton, "New Private Tab");
+        }
         engine = candidate switch
         {
             PageEngine.WebView2 => new WebView2Engine(dataRoot),
@@ -95,6 +108,8 @@ public sealed partial class MainWindow : Window
         try
         {
             await ShowAsync(browser.ReadUpdate());
+            if (IsPrivateOnly && !closed)
+                AddressBox.Focus(FocusState.Programmatic);
         }
         catch (Exception) when (closed) { }
         catch (Exception error)
@@ -122,6 +137,10 @@ public sealed partial class MainWindow : Window
         var snapshot = update.Snapshot;
         var visible = snapshot.VisibleSurfaces;
         var retained = snapshot.Rows.SelectMany(row => row.Tabs).Select(tab => tab.Surface).ToHashSet();
+        var retainedPrivateSessions = snapshot.Rows.SelectMany(row => row.Tabs)
+            .Select(tab => tab.PrivateSessionID).OfType<Guid>().ToHashSet();
+        var retiredPrivateSessions = privateSessions.Except(retainedPrivateSessions).ToArray();
+        privateSessions.UnionWith(retainedPrivateSessions);
         foreach (var navigation in update.Navigations)
         {
             pendingNavigations[navigation.Surface] = navigation.Url;
@@ -163,7 +182,12 @@ public sealed partial class MainWindow : Window
                 if (!pages.TryGetValue(key, out var live))
                 {
                     var tab = activeRow.Tabs.Single(tab => tab.Surface == key);
-                    live = await OpenPageAsync(selection with { Surface = key, Url = tab.Url, Title = tab.Title }, index, visible.Length);
+                    if ((tab.Privacy == BrowserTabPrivacy.Private) != tab.PrivateSessionID.HasValue)
+                        throw new InvalidOperationException("A tab has inconsistent private session membership.");
+                    live = await OpenPageAsync(selection with
+                    {
+                        Surface = key, Url = tab.Url, Title = tab.Title, PrivateSessionID = tab.PrivateSessionID,
+                    }, index, visible.Length);
                     restoredAddress = tab.Url;
                 }
                 if (closed)
@@ -190,9 +214,14 @@ public sealed partial class MainWindow : Window
                 // An incoming view can keep the website session alive before its predecessor closes.
                 foreach (var retired in pages.Keys.Where(key => !retained.Contains(key)).ToArray())
                     RetirePage(retired);
+                foreach (var id in retiredPrivateSessions)
+                    engine.RetirePrivateSession(id);
+                privateSessions = retainedPrivateSessions;
                 SetControlsEnabled(true);
                 if (sessionRefreshPending)
                     DispatcherQueue.TryEnqueue(RefreshSession);
+                if (pendingLinks.Count > 0)
+                    DispatcherQueue.TryEnqueue(ShowNextLink);
             }
         }
     }
@@ -261,7 +290,11 @@ public sealed partial class MainWindow : Window
         foreach (var live in pages.Values)
             live.Dispose();
         pages.Clear();
+        foreach (var id in privateSessions)
+            engine.RetirePrivateSession(id);
+        privateSessions.Clear();
         pendingNavigations.Clear();
+        pendingLinks.Clear();
         page = null;
     }
 
@@ -273,7 +306,22 @@ public sealed partial class MainWindow : Window
         if (HoldObservation?.Invoke(observation) == true)
             return;
 #endif
+        if (observation.Kind == "openLink")
+        {
+            pendingLinks.Enqueue(observation);
+            if (!presenting)
+                DispatcherQueue.TryEnqueue(ShowNextLink);
+            return;
+        }
         Observe(observation);
+    }
+
+    private async void ShowNextLink()
+    {
+        if (closed || presenting)
+            return;
+        while (!closed && !presenting && pendingLinks.TryDequeue(out var link))
+            await RunWindowCommand(() => browser.Observe(link));
     }
 
     private BrowserUpdate Observe(PageObservation observation)
@@ -295,7 +343,7 @@ public sealed partial class MainWindow : Window
     internal BrowserSelection Selection => browser.ReadUpdate().Selection;
     internal BrowserSnapshot Snapshot => browser.ReadUpdate().Snapshot;
     internal ILivePage? PageFor(PageSurface key) => pages.GetValueOrDefault(key);
-    internal bool AddressReady => AddressBox.IsEnabled;
+    internal bool AddressReady => Root.IsLoaded && !presenting && AddressBox.IsEnabled;
     internal ILivePage? Page => page;
     internal string AddressText => AddressBox.Text;
     internal bool AddressFocused => AddressBox.FocusState != FocusState.Unfocused;

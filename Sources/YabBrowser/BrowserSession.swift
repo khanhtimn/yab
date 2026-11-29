@@ -88,17 +88,21 @@ package struct SavedBrowserSession: Codable, Equatable {
 package struct BrowserSession {
     private var windows: [BrowserModel]
     private let searchTemplate: String?
+    package let privateOnly: Bool
     package private(set) var saved: SavedBrowserSession
 
-    package init?(windowID: UUID, spaces: [WebsiteProfileMembership], searchTemplate: String? = nil) {
-        guard let first = BrowserModel(windowID: windowID, spaces: spaces, searchTemplate: searchTemplate) else { return nil }
-        self.init(windows: [first], revision: 0, searchTemplate: searchTemplate)
+    package init?(windowID: UUID, spaces: [WebsiteProfileMembership], searchTemplate: String? = nil,
+                  privateOnly: Bool = false) {
+        guard let first = BrowserModel(windowID: windowID, spaces: spaces, searchTemplate: searchTemplate,
+                                       privateOnly: privateOnly) else { return nil }
+        self.init(windows: [first], revision: 0, searchTemplate: searchTemplate, privateOnly: privateOnly)
     }
 
-    private init(windows: [BrowserModel], revision: UInt64, searchTemplate: String?) {
+    private init(windows: [BrowserModel], revision: UInt64, searchTemplate: String?, privateOnly: Bool = false) {
         self.windows = windows
         self.searchTemplate = searchTemplate
-        saved = SavedBrowserSession(revision: revision, windows: windows.map(\.savedWindow))
+        self.privateOnly = privateOnly
+        saved = SavedBrowserSession(revision: revision, windows: privateOnly ? [] : windows.map(\.savedWindow))
     }
 
     package static func restore(_ saved: SavedBrowserSession, searchTemplate: String? = nil) -> BrowserSession? {
@@ -123,7 +127,7 @@ package struct BrowserSession {
     }
 
     package mutating func openWindow(_ id: UUID, from sourceID: UUID? = nil) -> Bool {
-        guard !windows.contains(where: { $0.id == id }),
+        guard !privateOnly, !windows.contains(where: { $0.id == id }),
               let source = sourceID.map({ source in windows.first { $0.id == source } }) ?? windows.first else { return false }
         windows.append(source.newWindow(id, searchTemplate: searchTemplate))
         save()
@@ -151,6 +155,7 @@ package struct BrowserSession {
     }
 
     private mutating func save() {
+        guard !privateOnly else { return }
         let next = windows.map(\.savedWindow)
         if next != saved.windows {
             saved = SavedBrowserSession(revision: saved.revision &+ 1, windows: next)

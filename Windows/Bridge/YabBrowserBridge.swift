@@ -6,12 +6,13 @@ private struct Configuration: Decodable {
     let spaces: [WebsiteProfileMembership]?
     let searchTemplate: String?
     let session: SavedBrowserSession?
+    let privateOnly: Bool?
 }
 
 private struct Command: Decodable {
     enum Operation: String, Decodable {
         case submit, selectSpace, replaceSurface, observe, offers, activateOffer
-        case newTab, selectTab, focusSurface, splitTabs, unsplitTab, createSpace, removeSpace, moveTab, undoMove
+        case newTab, openFrom, selectTab, focusSurface, splitTabs, unsplitTab, createSpace, removeSpace, moveTab, undoMove
         case current, openWindow, closeWindow, createFolder, updateFolder, removeFolder, setFolderOpen
         case setTabPlacement, pinTab, reorderTab, closeTab, setAgentAttention
     }
@@ -59,7 +60,10 @@ private struct Command: Decodable {
             guard let text, let surface, let offerContext, let offer else { return nil }
             return model.activateOffer(offer, from: offerContext, text: text, on: surface, capabilities: capabilities ?? .init())
         case .newTab:
-            return model.newTab(text: text, privacy: privacy ?? .regular)
+            return model.newTab(text: text, privacy: privacy)
+        case .openFrom:
+            guard let surface else { return nil }
+            return model.openFrom(surface, url: text)
         case .selectTab:
             guard let tabID else { return nil }
             return model.selectTab(tabID)
@@ -132,9 +136,11 @@ private final class BrowserHandle {
         let spaces = configuration.spaces ?? [.init(id: WebsiteProfileMembership.defaultID, ownSignIns: false)]
         let model: BrowserSession?
         if let saved = configuration.session {
+            guard configuration.privateOnly != true else { return nil }
             model = BrowserSession.restore(saved, searchTemplate: configuration.searchTemplate)
         } else {
-            model = BrowserSession(windowID: configuration.windowID, spaces: spaces, searchTemplate: configuration.searchTemplate)
+            model = BrowserSession(windowID: configuration.windowID, spaces: spaces, searchTemplate: configuration.searchTemplate,
+                                   privateOnly: configuration.privateOnly ?? false)
         }
         guard let model, var update = model.update(for: configuration.windowID) else { return nil }
         update.sessionRevision = model.saved.revision
@@ -169,6 +175,7 @@ private final class BrowserHandle {
     }
 
     func sessionData() -> Data? {
+        guard !session.privateOnly else { return nil }
         if let cached = encodedSession, cached.revision == session.saved.revision { return cached.data }
         guard let data = try? JSONEncoder().encode(session.saved) else { return nil }
         encodedSession = (session.saved.revision, data)

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>Private session fixture</title>
+<style>
+  body { color-scheme: light dark; font: 18px system-ui; margin: 16px; }
+  #paint { display: block; width: 12px; height: 12px; background: #17ad62; }
+</style>
+<h1></h1>
+<span id="paint" aria-hidden="true"></span>
+<p><a id="related" href="private.html?mode=related" target="_blank" rel="noopener">Open related tab</a></p>
+<script>
+  const mode = new URLSearchParams(location.search).get("mode");
+  if (mode === "regular" || mode === "private-marker") {
+    document.cookie = "identity=" + mode + "; Max-Age=604800; Path=/; SameSite=Lax";
+    localStorage.setItem("identity", mode);
+  }
+  document.title = document.querySelector("h1").textContent =
+    mode === "private-marker" ? "Private marker" : "Private session " + mode;
+</script>
+</html>

@@ -27,6 +27,8 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
             "cef" => PageEngine.Cef,
             var engine => throw new InvalidOperationException($"Unknown fixture engine: {engine}."),
         };
+        if (Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_PRIVATE") == "1")
+            return new BrowserPrivateFixture(evidence, origin, candidate).Start();
         var fixture = new BrowserFixture(evidence, origin, candidate);
         var searchTemplate = Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_FIELD") == "1"
             ? fixture.Url("search") + "&q=%s"

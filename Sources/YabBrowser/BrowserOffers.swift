@@ -5,12 +5,15 @@ package struct BrowserCapabilities: Codable {
     package let canFullScreen: Bool
     package let isFullScreen: Bool
     package let canOpenWindow: Bool?
+    package let canOpenPrivateWindow: Bool?
 
-    package init(canReload: Bool = false, canFullScreen: Bool = false, isFullScreen: Bool = false, canOpenWindow: Bool = false) {
+    package init(canReload: Bool = false, canFullScreen: Bool = false, isFullScreen: Bool = false,
+                 canOpenWindow: Bool = false, canOpenPrivateWindow: Bool = false) {
         self.canReload = canReload
         self.canFullScreen = canFullScreen
         self.isFullScreen = isFullScreen
         self.canOpenWindow = canOpenWindow
+        self.canOpenPrivateWindow = canOpenPrivateWindow
     }
 }
 
@@ -46,6 +49,7 @@ package enum BrowserCommandID: String, Codable, CaseIterable {
     case reload, fullScreen
     case newTab, newSpace, deleteSpace, moveToSpace, splitWith, closeSplit, undoMove
     case newWindow, pinTab, unpinTab, keepTab, unkeepTab
+    case newPrivateWindow, newPrivateTab, newRelatedPrivateTab, closeTab
     case newFolder, newFolderWithTab, moveToFolder, removeFromFolder, newFolderInside, renameFolder, removeFolder
 }
 
@@ -76,6 +80,9 @@ extension BrowserCommandID {
         case .newWindow:
             guard capabilities.canOpenWindow == true else { return nil }
             return offer(matching: text, label: "New Window", aliases: ["open window"], shortcut: "Ctrl+N")
+        case .newPrivateWindow:
+            guard capabilities.canOpenPrivateWindow == true else { return nil }
+            return offer(matching: text, label: "New Private Window", aliases: ["open private window"], shortcut: "Ctrl+Shift+N")
         default:
             guard tabCommands.contains(self) else { return nil }
             let (label, aliases, shortcut) = tabCommand
@@ -97,6 +104,9 @@ extension BrowserCommandID {
         case .splitWith: ("Split with", ["split tab"], "")
         case .closeSplit: ("Close Split", ["unsplit"], "")
         case .undoMove: ("Undo Move", ["undo tab move"], "")
+        case .newPrivateTab: ("New Private Tab", ["open private tab"], "")
+        case .newRelatedPrivateTab: ("New Related Private Tab", ["open related private tab"], "")
+        case .closeTab: ("Close Tab", ["close current tab"], "Ctrl+W")
         case .pinTab: ("Pin Tab", ["pin page"], "")
         case .unpinTab: ("Unpin Tab", ["unpin page"], "")
         case .keepTab: ("Keep Tab", ["keep page"], "")
@@ -108,7 +118,7 @@ extension BrowserCommandID {
         case .newFolderInside: ("New Folder Inside", ["nested folder"], "")
         case .renameFolder: ("Rename Folder", ["change folder name"], "")
         case .removeFolder: ("Remove Folder, Keep Tabs", ["ungroup folder", "remove folder"], "")
-        case .reload, .fullScreen, .newWindow: preconditionFailure("Native commands have their own presentation.")
+        case .reload, .fullScreen, .newWindow, .newPrivateWindow: preconditionFailure("Native commands have their own presentation.")
         }
     }
 

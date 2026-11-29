@@ -21,7 +21,8 @@ int32_t yab_browser_apply_v1(yab_browser_model *model, const uint8_t *input, int
 int32_t yab_browser_read_v1(yab_browser_model *model, uint8_t *output, int32_t capacity);
 
 /* Read the versioned logical session using the same size and copy contract.
- * Restore by passing that JSON as the session member of the create input. */
+ * Restore by passing that JSON as the session member of the create input.
+ * Handles created with privateOnly return -1. */
 int32_t yab_browser_session_read_v1(yab_browser_model *model, uint8_t *output, int32_t capacity);
 
 #ifdef __cplusplus

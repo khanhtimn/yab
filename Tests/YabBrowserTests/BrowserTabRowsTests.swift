@@ -3,6 +3,28 @@ import Testing
 import YabBrowser
 
 struct BrowserTabRowsTests {
+    @Test func aPrivatePaneKeepsItsSessionWhenAMixedSplitCrossesProfiles() throws {
+        let source = UUID(), destination = UUID()
+        var browser = try #require(BrowserModel(spaces: [
+            .init(id: source, ownSignIns: false), .init(id: destination, ownSignIns: true),
+        ]))
+        let regular = browser.submit("http://127.0.0.1/regular").selection.surface
+        let privateTab = browser.newTab(text: "http://127.0.0.1/private", privacy: .private).selection
+        #expect(browser.splitTabs(regular.tabID, privateTab.surface.tabID).accepted)
+
+        let moved = browser.moveTab(privateTab.surface.tabID, to: destination)
+        let row = try #require(moved.snapshot.rows.first { $0.id == destination })
+        #expect(row.tabs.count == 2 && row.splits.count == 1)
+        #expect(row.tabs.contains { $0.surface == privateTab.surface && $0.privateSessionID == privateTab.privateSessionID })
+        #expect(moved.navigations.map(\.url) == ["http://127.0.0.1/regular"])
+        #expect(moved.navigations.first?.surface != regular)
+
+        let undone = browser.undoMove()
+        #expect(undone.selection.surface == privateTab.surface)
+        #expect(undone.selection.privateSessionID == privateTab.privateSessionID)
+        #expect(undone.navigations.map(\.url) == ["http://127.0.0.1/regular"])
+    }
+
     @Test func tabMenuCommandsReflectTheActiveRow() throws {
         var browser = try #require(BrowserModel(spaces: [.init(id: UUID(), ownSignIns: true, name: "Work")]))
         let first = browser.selection.surface

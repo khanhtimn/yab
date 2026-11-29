@@ -9,6 +9,7 @@ package struct BrowserSelection: Codable, Equatable {
     package let windowID: UUID
     package let spaceID: UUID
     package let profileID: UUID
+    package let privateSessionID: UUID?
     package let surface: PageSurface
     package let url: String?
     package let title: String?
@@ -48,6 +49,7 @@ package struct BrowserTab: Encodable {
     package let title: String?
     package let placement: BrowserTabPlacement
     package let privacy: BrowserTabPrivacy
+    package let privateSessionID: UUID?
     package let canPlace: Bool
     package let mirrorID: UUID?
     package let folderID: UUID?
@@ -78,7 +80,7 @@ package struct BrowserNavigation: Encodable {
 }
 
 package struct PageObservation: Codable {
-    package enum Kind: String, Codable { case started, completed }
+    package enum Kind: String, Codable { case started, completed, openLink }
 
     let kind: Kind
     let surface: PageSurface
@@ -102,10 +104,12 @@ package struct BrowserModel {
         var url: String?
         var title: String?
         var lastNavigation: UInt64?
+        var documentNavigation: UInt64?
         var navigating = false
         var requestedURL: String?
         var loadingURL: String?
         var privacy: BrowserTabPrivacy = .regular
+        var privateSessionID: UUID?
         var needsUserAttention = false
         var details = BrowserTabPlacementDetails()
 
@@ -114,6 +118,7 @@ package struct BrowserModel {
         var canPlace: Bool { privacy == .regular && url.map(SavedBrowserTab.writes) == true }
         var snapshot: BrowserTab {
             BrowserTab(surface: surface, url: url, title: title, placement: details.placement, privacy: privacy,
+                       privateSessionID: privateSessionID,
                        canPlace: canPlace, mirrorID: details.mirrorID, folderID: details.folderID, pin: details.pin, name: details.name,
                        customMark: details.customMark, home: details.home, homeTitle: details.homeTitle)
         }
@@ -217,6 +222,7 @@ package struct BrowserModel {
     private var active = 0
     private var lastMove: Move?
     private let searchRoute: BrowserSearchRoute?
+    private let privateOnly: Bool
     // Shared pins are mounted in the active row or parked here. Parked Space
     // rows refer to them by ID so one window has one live page for each pin.
     private var parkedPins: [Tab] = []
@@ -251,22 +257,26 @@ package struct BrowserModel {
         parkedPins = []
     }
 
-    package init?(windowID: UUID = UUID(), spaces: [WebsiteProfileMembership], searchTemplate: String? = nil) {
-        guard !spaces.isEmpty, Set(spaces.map(\.id)).count == spaces.count else { return nil }
+    package init?(windowID: UUID = UUID(), spaces: [WebsiteProfileMembership], searchTemplate: String? = nil,
+                  privateOnly: Bool = false) {
+        guard !spaces.isEmpty, Set(spaces.map(\.id)).count == spaces.count, !privateOnly || spaces.count == 1 else { return nil }
         self.windowID = windowID
+        self.privateOnly = privateOnly
         rows = spaces.enumerated().map { index, space in
             let name = space.name ?? (spaces.count == 1 ? "Default" : "Space \(index + 1)")
             var row = Row(id: space.id, name: name, profileID: space.profileID)
-            row.append(Tab(isInitialBlank: true))
+            if !privateOnly { row.append(Tab(isInitialBlank: true)) }
             return row
         }
         searchRoute = BrowserSearchRoute(searchTemplate ?? Address.defaultSearchTemplate)
+        if privateOnly { _ = newTab(privacy: .private) }
     }
 
     package var selection: BrowserSelection {
         let row = projectedRow(at: active)
         let tab = row.selectedTab
         return BrowserSelection(windowID: windowID, spaceID: row.id, profileID: row.profileID,
+                                privateSessionID: tab?.privateSessionID,
                                 surface: tab?.surface ?? PageSurface(tabID: row.id, generation: 0),
                                 url: tab?.url, title: tab?.title)
     }
@@ -299,9 +309,24 @@ package struct BrowserModel {
         return update(legacyNavigation: selection.url)
     }
 
-    package mutating func newTab(text: String? = nil, privacy: BrowserTabPrivacy = .regular) -> BrowserUpdate {
-        rows[active].append(Tab(privacy: privacy))
+    package mutating func newTab(text: String? = nil, privacy: BrowserTabPrivacy? = nil) -> BrowserUpdate {
+        let kind = privateOnly ? .private : privacy ?? (rows[active].selectedTab?.privacy == .private ? .private : .regular)
+        rows[active].append(Tab(privacy: kind, privateSessionID: kind == .private ? UUID() : nil))
         return text.map { submit($0) } ?? update()
+    }
+
+    package mutating func openFrom(_ source: PageSurface, url: String? = nil, navigationID: UInt64? = nil) -> BrowserUpdate {
+        guard let tab = rows[active].tabs.first(where: { $0.surface == source }),
+              let session = tab.privateSessionID,
+              navigationID.map({ $0 == tab.documentNavigation && !tab.navigating }) ?? true else { return update(accepted: false) }
+        var address: URL?
+        if let url {
+            guard let target = URL(string: url), ["http", "https"].contains(target.scheme?.lowercased()),
+                  target.host()?.isEmpty == false else { return update(accepted: false) }
+            address = target
+        }
+        rows[active].append(Tab(privacy: .private, privateSessionID: session))
+        return navigate(to: address?.absoluteString)
     }
 
     package mutating func selectTab(_ id: UUID) -> BrowserUpdate {
@@ -349,7 +374,7 @@ package struct BrowserModel {
 
     package mutating func createSpace(name: String, ownSignIns: Bool) -> BrowserUpdate {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !rows.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame })
+        guard !privateOnly, !name.isEmpty, !rows.contains(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame })
         else { return update(accepted: false) }
         let id = UUID()
         parkPins()
@@ -384,7 +409,7 @@ package struct BrowserModel {
         guard moving.allSatisfy({ $0.details.placement != .sharedPin }) else { return update(accepted: false) }
         let crossesProfiles = source.profileID != rows[target].profileID
         let arrived = moving.map { tab in
-            var next = crossesProfiles ? reopen(tab) : tab
+            var next = crossesProfiles && tab.privateSessionID == nil ? reopen(tab) : tab
             next.details.folderID = nil
             return next
         }
@@ -403,7 +428,7 @@ package struct BrowserModel {
         rows[target].orderPlacements()
         if let split = split?.remapped(mapped) { rows[target].splits.append(split) }
         if rows[target].selectedTabID == nil { rows[target].selectedTabID = arrived.first?.id }
-        return update(navigations: crossesProfiles ? arrived.compactMap(\.navigation) : [])
+        return update(navigations: arrived.filter { !ids.contains($0.id) }.compactMap(\.navigation))
     }
 
     package mutating func undoMove() -> BrowserUpdate {
@@ -416,7 +441,7 @@ package struct BrowserModel {
         let ids = Set(returning.map(\.id))
         let splits = rows[target].splits.filter { $0.tabIDs.allSatisfy(ids.contains) }
         let crossesProfiles = rows[source].profileID != rows[target].profileID
-        let restored = crossesProfiles ? returning.map(reopen) : returning
+        let restored = returning.map { crossesProfiles && $0.privateSessionID == nil ? reopen($0) : $0 }
         let mapped = Dictionary(uniqueKeysWithValues: zip(returning.map(\.id), restored.map(\.id)))
 
         rows[target].removeTabs(ids)
@@ -432,7 +457,7 @@ package struct BrowserModel {
         active = source
         mountPins()
         lastMove = nil
-        return update(navigations: crossesProfiles ? restored.compactMap(\.navigation) : [])
+        return update(navigations: restored.filter { !ids.contains($0.id) }.compactMap(\.navigation))
     }
 
     private func reopen(_ tab: Tab) -> Tab {
@@ -447,6 +472,7 @@ package struct BrowserModel {
         tab.requestedURL = tab.addressToCarry
         tab.loadingURL = nil
         tab.lastNavigation = nil
+        tab.documentNavigation = nil
         tab.navigating = false
         rows[active].tabs[index] = tab
         return update(navigations: [tab.navigation].compactMap { $0 })
@@ -464,7 +490,7 @@ package struct BrowserModel {
 
     private mutating func navigate(to url: String?) -> BrowserUpdate {
         guard let url else { return update() }
-        if rows[active].selectedTabID == nil { rows[active].append(Tab()) }
+        if rows[active].selectedTabID == nil { _ = newTab() }
         guard let index = rows[active].selectedIndex else { return update(accepted: false) }
         rows[active].tabs[index].isInitialBlank = false
         rows[active].tabs[index].requestedURL = url
@@ -528,11 +554,14 @@ package struct BrowserModel {
 
     private var availableTabCommands: Set<BrowserCommandID> {
         let row = projectedRow(at: active)
-        var commands: Set<BrowserCommandID> = [.newTab, .newSpace, .newFolder]
+        var commands: Set<BrowserCommandID> = [.newTab, .newPrivateTab]
+        if !privateOnly { commands.formUnion([.newSpace, .newFolder]) }
         if !row.folders.isEmpty { commands.formUnion([.newFolderInside, .renameFolder, .removeFolder]) }
         if rows.count > 1 { commands.insert(.deleteSpace) }
         if lastMove != nil { commands.insert(.undoMove) }
         if let tab = row.selectedTab {
+            commands.insert(.closeTab)
+            if tab.privacy == .private { commands.insert(.newRelatedPrivateTab) }
             let selected = tab.id
             let split = row.split(containing: selected)
             let moving = Set(split?.tabIDs ?? [selected])
@@ -560,6 +589,10 @@ package struct BrowserModel {
     }
 
     package mutating func observe(_ event: PageObservation) -> BrowserUpdate {
+        if event.kind == .openLink {
+            guard visibleSurfaces.contains(event.surface), let url = event.url else { return update(accepted: false) }
+            return openFrom(event.surface, url: url, navigationID: event.navigationID)
+        }
         if let row = rows.firstIndex(where: { $0.tabs.contains { $0.surface == event.surface } }),
            let index = rows[row].tabs.firstIndex(where: { $0.surface == event.surface }) {
             guard Self.apply(event, to: &rows[row].tabs[index]) else { return update(accepted: false) }
@@ -584,6 +617,7 @@ package struct BrowserModel {
                 tab.requestedURL = nil
             }
             tab.lastNavigation = event.navigationID
+            tab.documentNavigation = nil
             tab.navigating = true
             tab.isInitialBlank = false
         case .completed:
@@ -591,9 +625,12 @@ package struct BrowserModel {
             tab.navigating = false
             tab.loadingURL = nil
             if let url = event.url {
+                tab.documentNavigation = event.navigationID
                 tab.url = url
                 tab.title = event.title
             }
+        case .openLink:
+            return false
         }
         return true
     }
@@ -602,7 +639,7 @@ package struct BrowserModel {
 extension BrowserModel {
     package mutating func createFolder(name: String, parentID: UUID? = nil, tabID: UUID? = nil) -> BrowserUpdate {
         let folder = BrowserFolder(name: name.trimmingCharacters(in: .whitespacesAndNewlines), parentID: parentID)
-        guard !folder.name.isEmpty, rows[active].includesFolder(parentID) else { return update(accepted: false) }
+        guard !privateOnly, !folder.name.isEmpty, rows[active].includesFolder(parentID) else { return update(accepted: false) }
         rows[active].folders.append(folder)
         if let tabID {
             let placed = setTabPlacement(tabID, placement: .kept, folderID: folder.id)
@@ -747,6 +784,7 @@ extension BrowserModel {
 
     private init(windowID: UUID, rows: [Row], searchTemplate: String?) {
         self.windowID = windowID
+        self.privateOnly = false
         self.rows = rows
         self.searchRoute = BrowserSearchRoute(searchTemplate ?? Address.defaultSearchTemplate)
     }

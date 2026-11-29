@@ -6,7 +6,10 @@ public partial class App : Application
 {
     private readonly List<MainWindow> windows = [];
     private BrowserBridge.Session? session;
-    private string? websiteDataRoot;
+    private readonly string dataRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yab Dev");
+    private readonly string? searchTemplate = Environment.GetEnvironmentVariable("YAB_WINDOWS_SEARCH_TEMPLATE");
+    private string WebsiteDataRoot => Path.Combine(dataRoot, "WebView2");
 
     public App() => InitializeComponent();
 
@@ -24,25 +27,35 @@ public partial class App : Application
             return;
         }
 #endif
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yab Dev");
-        websiteDataRoot = Path.Combine(root, "WebView2");
-        session = BrowserBridge.Session.Open(Path.Combine(root, "windows-session.json"),
-            searchTemplate: Environment.GetEnvironmentVariable("YAB_WINDOWS_SEARCH_TEMPLATE"));
+        RestoreRegularWindows();
+    }
+
+    private void RestoreRegularWindows()
+    {
+        session = BrowserBridge.Session.Open(Path.Combine(dataRoot, "windows-session.json"), searchTemplate: searchTemplate);
         foreach (var id in session.WindowIDs)
             OpenWindow(id);
     }
 
+    private void OpenNewWindow(Guid? sourceWindowID = null)
+    {
+        if (session is null)
+            RestoreRegularWindows();
+        else
+            OpenWindow(Guid.NewGuid(), sourceWindowID);
+    }
+
     private void OpenWindow(Guid id, Guid? sourceWindowID = null)
     {
-        if (session is not { } current || websiteDataRoot is not { } root)
+        if (session is not { } current)
             return;
-        var window = new MainWindow(PageEngine.WebView2, root, current.ForWindow(id, sourceWindowID),
-            openWindow: () => OpenWindow(Guid.NewGuid(), id));
+        var window = new MainWindow(PageEngine.WebView2, WebsiteDataRoot, current.ForWindow(id, sourceWindowID),
+            openWindow: () => OpenNewWindow(id), openPrivateWindow: OpenPrivateWindow);
         windows.Add(window);
         window.Closed += (_, _) =>
         {
             windows.Remove(window);
-            if (windows.Count == 0)
+            if (!windows.Any(item => !item.IsPrivateOnly))
             {
                 current.Dispose();
                 session = null;
@@ -51,5 +64,21 @@ public partial class App : Application
                 current.CloseWindow(id);
         };
         window.Activate();
+    }
+
+    private void OpenPrivateWindow()
+    {
+        var window = CreatePrivateWindow(WebsiteDataRoot, searchTemplate, () => OpenNewWindow(), OpenPrivateWindow);
+        windows.Add(window);
+        window.Closed += (_, _) => windows.Remove(window);
+        window.Activate();
+    }
+
+    internal static MainWindow CreatePrivateWindow(string dataRoot, string? searchTemplate = null,
+                                                   Action? openWindow = null, Action? openPrivateWindow = null)
+    {
+        var browser = new BrowserBridge(Guid.NewGuid(), spaces: null, searchTemplate, privateOnly: true);
+        return new MainWindow(PageEngine.WebView2, dataRoot, browser, openWindow: openWindow,
+            openPrivateWindow: openPrivateWindow, privateOnly: true);
     }
 }

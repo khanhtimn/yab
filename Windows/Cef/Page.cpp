@@ -10,12 +10,43 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 
 namespace {
-enum class Event : int { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused };
+enum class Event : int { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused, OpenLink };
 using Callback = void (*)(uint64_t page, Event event, uint64_t id, const wchar_t* text, const wchar_t* title);
 std::atomic<int> openPages = 0;
+std::atomic<int> retiringContexts = 0;
 std::atomic<bool> pageShutdownFailed = false;
+// Only touched on CEF's UI thread. Keep an off-the-record context across page replacements
+// until the model drops the last member, even when all its pages are hidden.
+std::map<std::wstring, CefRefPtr<CefRequestContext>> privateContexts;
+
+CefRefPtr<CefRequestContext> RequestContext(const std::wstring& profile, const std::wstring& privateSession) {
+    CefRequestContextSettings settings;
+    if (privateSession.empty()) {
+        if (profile.empty())
+            return nullptr;
+        CefString(&settings.cache_path) = profile;
+        return CefRequestContext::CreateContext(settings, nullptr);
+    }
+    if (!profile.empty())
+        return nullptr;
+    const auto existing = privateContexts.find(privateSession);
+    if (existing != privateContexts.end())
+        return existing->second;
+    auto context = CefRequestContext::CreateContext(settings, nullptr);
+    if (context && !context->IsGlobal() && context->GetCachePath().empty()) {
+        privateContexts.emplace(privateSession, context);
+        return context;
+    }
+    return nullptr;
+}
+
+void RetirePrivateSession(std::wstring id) {
+    privateContexts.erase(id);
+    --retiringContexts;
+}
 
 // This development host has no sandbox broker. Only the verifier's loopback HTTP origin
 // is allowed to supply documents or resources to its page.
@@ -45,7 +76,8 @@ public:
     Page(uint64_t page, HWND parent, const wchar_t* origin, Callback callback)
         : page_(page), parent_(parent), origin_(Origin(origin)), callback_(callback) {}
 
-    void Create(std::wstring profile) {
+    void Create(std::wstring profile, std::wstring privateSession) {
+        private_ = !privateSession.empty();
         slot_ = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", nullptr,
             WS_POPUP | WS_CLIPCHILDREN, 0, 0, 1, 1, parent_, nullptr,
             GetModuleHandleW(nullptr), nullptr);
@@ -57,9 +89,7 @@ public:
         CefWindowInfo window;
         window.SetAsChild(slot_, {0, 0, 1, 1});
         window.runtime_style = CEF_RUNTIME_STYLE_CHROME;
-        CefRequestContextSettings settings;
-        CefString(&settings.cache_path) = profile;
-        auto context = CefRequestContext::CreateContext(settings, nullptr);
+        auto context = RequestContext(profile, privateSession);
         if (!context || !CefBrowserHost::CreateBrowser(window, this, L"about:blank", {}, nullptr, context)) {
             DestroyWindow(slot_);
             slot_ = nullptr;
@@ -91,9 +121,11 @@ public:
         return Origin(request->GetURL()) == origin_ ? RV_CONTINUE : RV_CANCEL;
     }
 
-    bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&, const CefString&,
-                       CefLifeSpanHandler::WindowOpenDisposition, bool, const CefPopupFeatures&, CefWindowInfo&,
+    bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int, const CefString& target, const CefString&,
+                       CefLifeSpanHandler::WindowOpenDisposition, bool userGesture, const CefPopupFeatures&, CefWindowInfo&,
                        CefRefPtr<CefClient>&, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
+        if (private_ && userGesture && hasDocument_ && frame->IsMain() && Origin(target) == origin_)
+            Emit(Event::OpenLink, navigation_, target);
         return true;
     }
 
@@ -138,6 +170,7 @@ public:
             return;
         frame_ = frame->GetIdentifier();
         url_ = frame->GetURL();
+        hasDocument_ = false;
         ++navigation_;
         Emit(Event::Started, navigation_, url_);
     }
@@ -148,8 +181,10 @@ public:
         auto entry = browser->GetHost()->GetVisibleNavigationEntry();
         if (status >= 400 || !entry || entry->GetURL() != url_)
             Emit(Event::Completed, navigation_);
-        else
+        else {
+            hasDocument_ = true;
             Emit(Event::Completed, navigation_, url_, entry->GetTitle());
+        }
         url_.clear();
     }
 
@@ -261,6 +296,8 @@ private:
     CefString frame_;
     CefString url_;
     uint64_t navigation_ = 0;
+    bool private_ = false;
+    bool hasDocument_ = false;
     bool closing_ = false;
     IMPLEMENT_REFCOUNTING(Page);
 };
@@ -279,19 +316,27 @@ EXPORT int yab_cef_initialize(const wchar_t* dataRoot, const wchar_t* processPat
     return CefInitialize(CefMainArgs(GetModuleHandleW(nullptr)), settings, new FixtureApp, nullptr);
 }
 
-EXPORT int yab_cef_pending_pages() { return pageShutdownFailed ? -1 : openPages.load(); }
+EXPORT int yab_cef_pending_pages() { return pageShutdownFailed ? -1 : openPages.load() + retiringContexts.load(); }
 EXPORT void yab_cef_shutdown() { CefShutdown(); }
 
-EXPORT Page* yab_cef_create(uint64_t id, HWND parent, const wchar_t* profile,
+EXPORT Page* yab_cef_create(uint64_t id, HWND parent, const wchar_t* profile, const wchar_t* privateSession,
                             const wchar_t* origin, Callback callback) {
     CefRefPtr<Page> page = new Page(id, parent, origin, callback);
     ++openPages;
-    if (!CefPostTask(TID_UI, base::BindOnce(&Page::Create, page, std::wstring(profile)))) {
+    if (!CefPostTask(TID_UI, base::BindOnce(&Page::Create, page, std::wstring(profile), std::wstring(privateSession)))) {
         --openPages;
         return nullptr;
     }
     page->AddRef();
     return page.get();
+}
+
+EXPORT void yab_cef_retire_private_session(const wchar_t* id) {
+    ++retiringContexts;
+    if (!CefPostTask(TID_UI, base::BindOnce(&RetirePrivateSession, std::wstring(id)))) {
+        --retiringContexts;
+        pageShutdownFailed = true;
+    }
 }
 
 EXPORT void yab_cef_close(Page* page) {

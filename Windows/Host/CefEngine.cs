@@ -27,9 +27,15 @@ internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint windo
             initialized = true;
         }
 
-        var path = Path.Combine(dataRoot, $"profile-{selection.ProfileID:N}");
+        var path = selection.PrivateSessionID is null ? Path.Combine(dataRoot, $"profile-{selection.ProfileID:N}") : "";
         return new CefPage(appWindow, window, path, origin.GetLeftPart(UriPartial.Authority), dispatcher,
                            selection, observe, focusAddress, pageFocused);
+    }
+
+    public void RetirePrivateSession(Guid id)
+    {
+        if (initialized)
+            CefNative.RetirePrivateSession(id.ToString("N"));
     }
 
     public async Task ShutdownAsync()
@@ -78,9 +84,10 @@ internal sealed class CefPage(
 
     public unsafe Task InitializeAsync()
     {
-        Directory.CreateDirectory(profile);
+        if (profile.Length > 0)
+            Directory.CreateDirectory(profile);
         Pages.TryAdd(id, this);
-        handle = CefNative.Create(id, window, profile, origin, &OnNativeEvent);
+        handle = CefNative.Create(id, window, profile, selection.PrivateSessionID?.ToString("N") ?? "", origin, &OnNativeEvent);
         if (handle == 0)
             throw new InvalidOperationException("CEF could not create a Chrome-style browser.");
         xamlRoot = view.XamlRoot ?? throw new InvalidOperationException("Attach the CEF page before initializing it.");
@@ -155,6 +162,9 @@ internal sealed class CefPage(
                 break;
             case CefNative.Event.PageFocused:
                 pageFocused();
+                break;
+            case CefNative.Event.OpenLink:
+                observe(new("openLink", selection.Surface, value, text));
                 break;
 #if YAB_FIXTURE
             case CefNative.Event.Script:
@@ -236,7 +246,7 @@ internal sealed class CefPage(
 internal static partial class CefNative
 {
     private const string Library = "YabCef";
-    internal enum Event { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused }
+    internal enum Event { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused, OpenLink }
 
     [LibraryImport(Library, EntryPoint = "yab_cef_initialize", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int Initialize(string dataRoot, string processPath);
@@ -245,8 +255,10 @@ internal static partial class CefNative
     [LibraryImport(Library, EntryPoint = "yab_cef_shutdown")]
     internal static partial void Shutdown();
     [LibraryImport(Library, EntryPoint = "yab_cef_create", StringMarshalling = StringMarshalling.Utf16)]
-    internal static unsafe partial nint Create(ulong id, nint window, string profile, string origin,
+    internal static unsafe partial nint Create(ulong id, nint window, string profile, string privateSession, string origin,
         delegate* unmanaged<ulong, Event, ulong, nint, nint, void> callback);
+    [LibraryImport(Library, EntryPoint = "yab_cef_retire_private_session", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial void RetirePrivateSession(string id);
     [LibraryImport(Library, EntryPoint = "yab_cef_close")]
     internal static partial void Close(nint page);
     [LibraryImport(Library, EntryPoint = "yab_cef_resize")]

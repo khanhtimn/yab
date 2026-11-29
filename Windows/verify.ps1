@@ -3,6 +3,7 @@ param(
     [Alias('Field')][switch]$VerifyField,
     [switch]$Spaces,
     [switch]$Session,
+    [switch]$Private,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2'
 )
 
@@ -10,6 +11,9 @@ $ErrorActionPreference = 'Stop'
 if ($VerifyField -and $Engine -ne 'webview2') { throw 'Run the field fixture with WebView2 to exercise the drive path.' }
 if ($Session -and ($Engine -ne 'webview2' -or $VerifyField -or $Spaces)) {
     throw 'Run -Session by itself with WebView2.'
+}
+if ($Private -and ($Session -or $Spaces -or $VerifyField)) {
+    throw 'Run -Private by itself with either engine.'
 }
 $build = Join-Path $PSScriptRoot '../.build/windows'
 if (!$SkipBuild) { & "$PSScriptRoot/build.ps1" -Fixture -Engine $Engine }
@@ -333,6 +337,54 @@ function Invoke-SessionControls {
     Send-FixtureKeys '^n'
 }
 
+function Invoke-PrivateControls {
+    $mainHandle = [IntPtr]([long](Read-SessionStage 'private-open-root'))
+    $browser.Refresh()
+    $window = [Windows.Automation.AutomationElement]::FromHandle($mainHandle)
+    $field = Find-VisibleControl 'Address'
+    Invoke-NativeControl (Find-VisibleControl 'SpaceOptions')
+    Invoke-NativeControl (Find-VisibleControl 'NewPrivateTabMenuItem')
+    $rootTab = Read-SessionStage 'private-related-control'
+    if ($field.Current.Name -ne 'Private address') { throw 'The private tab must identify its Address field.' }
+    Open-FixtureContext (Find-VisibleControl "Tab-$rootTab")
+    Invoke-NativeControl (Find-VisibleControl 'New Related Private Tab' -ByName -Type 'MenuItem')
+
+    $null = Read-SessionStage 'private-paint'
+    $paint = Get-Content "$evidence/private-paint.ready"
+    $null = Wait-For 'the private source page to paint' {
+        [FixtureDesktop]::IsPagePainted($mainHandle, [int]$paint[0], [int]$paint[1])
+    }
+    Save-Window $mainHandle 'private-tab'
+    Click-Page 'private-link'
+
+    $null = Read-SessionStage 'private-close-last'
+    Focus-Address
+    Send-FixtureKeys '^w'
+
+    if ($Engine -eq 'webview2') {
+        $null = Read-SessionStage 'private-window-open'
+        Focus-Address
+        Send-FixtureKeys '^+n'
+        $null = Read-SessionStage 'private-window-close'
+        $privateFrame = Get-Content "$evidence/private-window-close.ready"
+        $privateHandle = [IntPtr]([long]$privateFrame[0])
+        $window = [Windows.Automation.AutomationElement]::FromHandle($privateHandle)
+        $field = Find-VisibleControl 'Address'
+        $bounds = $field.Current.BoundingRectangle
+        [void][FixtureDesktop]::Click($privateHandle, [int]($bounds.Left + $bounds.Width / 2),
+            [int]($bounds.Top + $bounds.Height / 2))
+        $null = Wait-For 'private window focus' {
+            $field.Current.HasKeyboardFocus -and [FixtureDesktop]::OwnsForeground($privateHandle)
+        }
+        $null = Wait-For 'the private window page to paint' {
+            [FixtureDesktop]::IsPagePainted($privateHandle, [int]$privateFrame[1], [int]$privateFrame[2])
+        }
+        Save-Window $privateHandle 'private-window'
+        if (![FixtureDesktop]::OwnsForeground($privateHandle)) { throw 'The private window lost keyboard focus.' }
+        [Windows.Forms.SendKeys]::SendWait('^w')
+    }
+}
+
 $evidence = (New-Item -ItemType Directory -Path (Join-Path $build ("verify-$Engine-" + [Guid]::NewGuid().ToString('N')))).FullName
 Write-Output "Windows evidence $evidence"
 $python = $env:YAB_PYTHON
@@ -349,10 +401,33 @@ try {
     $env:YAB_WINDOWS_VERIFY_FIELD = if ($VerifyField) { '1' } else { '0' }
     $env:YAB_WINDOWS_VERIFY_SPACES = if ($Spaces) { '1' } else { '0' }
     $env:YAB_WINDOWS_VERIFY_SESSION = if ($Session) { '1' } else { '0' }
+    $env:YAB_WINDOWS_VERIFY_PRIVATE = if ($Private) { '1' } else { '0' }
     $appDir = Split-Path $app -Parent
     $runtime = (Get-Content "$appDir/swift-runtime.txt" -Raw).Trim()
     $env:DOTNET_ROOT = (Get-Content "$appDir/dotnet-root.txt" -Raw).Trim()
     $env:Path = $runtime + ';' + (($env:Path -split ';' | Where-Object { $_ -notmatch '\\Swift\\Toolchains\\' }) -join ';')
+
+    if ($Private) {
+        foreach ($stage in 'private-seeded', 'private-pass') {
+            $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
+            if ($stage -eq 'private-seeded') { Invoke-PrivateControls }
+            if (!$browser.WaitForExit(15000)) { throw "The $stage host timed out." }
+            if (Test-Path "$evidence/failure.txt") { throw (Get-Content -Raw "$evidence/failure.txt") }
+            if (Test-Path "$evidence/profile/shutdown-failure.txt") {
+                throw (Get-Content -Raw "$evidence/profile/shutdown-failure.txt")
+            }
+            if ($browser.ExitCode -ne 0 -or !(Test-Path "$evidence/$stage.txt")) {
+                throw "The $stage host exited without completing the fixture (code $($browser.ExitCode))."
+            }
+            Get-Content "$evidence/$stage.txt"
+        }
+        $sessionText = Get-Content -Raw "$evidence/windows-session.json"
+        if ($sessionText -match 'private-marker|mode=related|mode=independent|mode=window|privateSessionID') {
+            throw 'The Windows session file contains private state.'
+        }
+        Get-Content "$evidence/private-runtime.txt"
+        return
+    }
 
     if ($Session) {
         foreach ($stage in 'session-saved', 'session-restored') {
