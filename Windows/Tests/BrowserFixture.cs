@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace YabWindows;
 
-internal sealed class BrowserFixture(string evidence, string origin, PageEngine candidate)
+internal sealed partial class BrowserFixture(string evidence, string origin, PageEngine candidate)
 {
     private const string SearchText = "C++ local fixture";
     private readonly Guid workID = Guid.NewGuid();
@@ -32,9 +32,9 @@ internal sealed class BrowserFixture(string evidence, string origin, PageEngine 
             ? fixture.Url("search") + "&q=%s"
             : null;
         var window = new MainWindow(candidate, Path.Combine(evidence, "profile"), [
-            new(fixture.workID, true),
-            new(fixture.sharedID, true, fixture.workID),
-            new(fixture.separateID, true),
+            new(fixture.workID, true, Name: "Work"),
+            new(fixture.sharedID, true, fixture.workID, "Shared"),
+            new(fixture.separateID, true, Name: "Separate"),
         ], origin, searchTemplate);
         window.Activate();
         _ = fixture.RunAsync(window);
@@ -116,6 +116,11 @@ internal sealed class BrowserFixture(string evidence, string origin, PageEngine 
             {
                 await CheckAddressFieldAsync(window);
                 Signal("field-pass.txt", "Address offers, keyboard and mouse commands, search, drive file, and UNC routing passed.");
+            }
+            if (Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_SPACES") == "1")
+            {
+                await CheckSpaceMovesAsync(window, linked.Surface);
+                Signal("spaces-pass.txt", "Live split moves, profile isolation, undo, and removal of the originating Space passed.");
             }
             Signal("result.txt", $"{candidate}: navigation, profiles, and stale observation passed. {focus}.");
         }

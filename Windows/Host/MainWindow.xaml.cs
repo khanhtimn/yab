@@ -8,8 +8,12 @@ public sealed partial class MainWindow : Window
 {
     private readonly BrowserBridge browser;
     private readonly IPageEngine engine;
+    private readonly Dictionary<PageSurface, ILivePage> pages = new();
+    private readonly Dictionary<PageSurface, string> pendingNavigations = new();
     private ILivePage? page;
     private PageSurface? surface;
+    private BrowserSnapshot? presented;
+    private bool presenting;
     private bool closed;
 
     internal MainWindow(PageEngine candidate, string dataRoot, SpaceMembership[]? spaces = null,
@@ -33,7 +37,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
-            page?.Dispose();
+            DisposePages();
             browser.Dispose();
         };
     }
@@ -46,7 +50,7 @@ public sealed partial class MainWindow : Window
             return;
         closed = true;
         AddressBox.IsEnabled = false;
-        page?.Dispose();
+        DisposePages();
         try
         {
             await engine.ShutdownAsync();
@@ -78,56 +82,150 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    internal void SubmitAddress(string text)
+    internal async void SubmitAddress(string text)
     {
-        if (closed)
-            return;
-        var update = browser.Submit(text);
-        if (update.NavigateTo is { } url)
-            page?.Navigate(url);
+        await RunWindowCommand(() => browser.Submit(text));
     }
 
     private async Task ShowAsync(BrowserUpdate update)
     {
-        var selection = update.Selection;
-        if (selection.Surface == surface)
+        if (closed || !update.Accepted)
             return;
-
-        AddressBox.IsEnabled = false;
-        SetCommittedAddress(selection.Url);
-
-        var previous = page;
-        var next = engine.Create(selection, Receive, () =>
+        var selection = update.Selection;
+        var snapshot = update.Snapshot;
+        var visible = snapshot.VisibleSurfaces;
+        var retained = snapshot.Rows.SelectMany(row => row.Tabs).Select(tab => tab.Surface).ToHashSet();
+        foreach (var navigation in update.Navigations)
         {
-            if (closed || surface != selection.Surface)
-                return;
-            SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
-            if (AddressBox.Focus(FocusState.Programmatic))
-                AddressBox.SelectAll();
-        });
+            pendingNavigations[navigation.Surface] = navigation.Url;
+        }
+        foreach (var retired in pendingNavigations.Keys.Where(key => !retained.Contains(key)).ToArray())
+            pendingNavigations.Remove(retired);
+        presenting = true;
+        if (surface != selection.Surface)
+            SetCommittedAddress(selection.Url);
         surface = selection.Surface;
-        page = next;
-        PagePanel.Children.Add(next.View);
+        presented = snapshot;
+        page = pages.GetValueOrDefault(selection.Surface);
+        SecondPane.Width = visible.Length == 2 ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        foreach (var (key, live) in pages)
+        {
+            if (!visible.Contains(key))
+                live.SetVisible(false);
+        }
+        for (var index = 0; index < visible.Length; index++)
+        {
+            if (pages.TryGetValue(visible[index], out var live))
+                PlacePage(live, index, visible.Length);
+        }
+
+        if (visible.Any(key => !pages.ContainsKey(key)))
+            SetControlsEnabled(false);
+        RenderSpaceAndTabs(snapshot);
         try
         {
-            // Keep the browser process alive across the handoff so session cookies survive.
-            await next.InitializeAsync();
+            var activeRow = snapshot.Rows.Single(row => row.ID == snapshot.ActiveSpaceID);
+            for (var index = 0; index < visible.Length; index++)
+            {
+                if (closed)
+                    return;
+                var key = visible[index];
+                if (!pages.TryGetValue(key, out var live))
+                {
+                    var tab = activeRow.Tabs.Single(tab => tab.Surface == key);
+                    live = await OpenPageAsync(selection with { Surface = key, Url = tab.Url, Title = tab.Title }, index, visible.Length);
+                }
+                if (closed)
+                    return;
+                if (key == surface)
+                    page = live;
+                if (pendingNavigations.Remove(key, out var address))
+                {
+                    if (key == surface)
+                        SetCommittedAddress(address);
+                    live.Navigate(address);
+                }
+            }
         }
         finally
         {
-            if (previous is not null)
+            presenting = false;
+            if (!closed)
             {
-                previous.Dispose();
-                if (!closed)
-                    PagePanel.Children.Remove(previous.View);
+                // An incoming view can keep the website session alive before its predecessor closes.
+                foreach (var retired in pages.Keys.Where(key => !retained.Contains(key)).ToArray())
+                    RetirePage(retired);
+                SetControlsEnabled(true);
             }
         }
-        if (!closed && page == next)
+    }
+
+    private void PlacePage(ILivePage live, int index, int count)
+    {
+        Grid.SetColumn(live.View, index);
+        Grid.SetColumnSpan(live.View, count == 1 ? 2 : 1);
+        live.SetVisible(true);
+    }
+
+    private async Task<ILivePage> OpenPageAsync(BrowserSelection selection, int index, int count)
+    {
+        var key = selection.Surface;
+        var live = engine.Create(selection, Receive, () => FocusAddressFromPage(key), () => SelectFocusedPane(key));
+        pages.Add(key, live);
+        PagePanel.Children.Add(live.View);
+        PlacePage(live, index, count);
+        try
         {
-            AddressBox.IsEnabled = true;
-            if (update.NavigateTo is { } url)
-                next.Navigate(url);
+            await live.InitializeAsync();
         }
+        catch
+        {
+            RetirePage(key);
+            throw;
+        }
+        return live;
+    }
+
+    private void SelectFocusedPane(PageSurface key)
+    {
+        if (closed || presenting || key == surface || presented?.VisibleSurfaces.Contains(key) != true)
+            return;
+        var update = browser.FocusSurface(key);
+        if (!update.Accepted)
+            return;
+        surface = key;
+        page = pages.GetValueOrDefault(key);
+        presented = update.Snapshot;
+        SetCommittedAddress(update.Selection.Url);
+        RenderSpaceAndTabs(update.Snapshot);
+    }
+
+    private void FocusAddressFromPage(PageSurface key)
+    {
+        if (closed || presenting || presented?.VisibleSurfaces.Contains(key) != true)
+            return;
+        SelectFocusedPane(key);
+        SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
+        if (AddressBox.Focus(FocusState.Programmatic))
+            AddressBox.SelectAll();
+    }
+
+    private void RetirePage(PageSurface key)
+    {
+        if (!pages.Remove(key, out var live))
+            return;
+        live.Dispose();
+        if (!closed)
+            PagePanel.Children.Remove(live.View);
+    }
+
+    private void DisposePages()
+    {
+        foreach (var live in pages.Values)
+            live.Dispose();
+        pages.Clear();
+        pendingNavigations.Clear();
+        page = null;
     }
 
     private void Receive(PageObservation observation)
@@ -144,14 +242,22 @@ public sealed partial class MainWindow : Window
     private BrowserUpdate Observe(PageObservation observation)
     {
         var update = browser.Observe(observation);
-        if (update.Accepted && observation.Kind == "completed" && observation.Url is not null && !editingAddress)
-            SetCommittedAddress(update.Selection.Url);
+        if (update.Accepted && observation.Kind == "completed" && observation.Url is not null)
+        {
+            presented = update.Snapshot;
+            if (observation.Surface == surface && !editingAddress)
+                SetCommittedAddress(update.Selection.Url);
+            RenderSpaceAndTabs(update.Snapshot);
+        }
         return update;
     }
 
 #if YAB_FIXTURE
     internal Func<PageObservation, bool>? HoldObservation { get; set; }
     internal BrowserSelection Selection => browser.ReadUpdate().Selection;
+    internal BrowserSnapshot Snapshot => browser.ReadUpdate().Snapshot;
+    internal ILivePage? PageFor(PageSurface key) => pages.GetValueOrDefault(key);
+    internal bool AddressReady => AddressBox.IsEnabled;
     internal ILivePage? Page => page;
     internal string AddressText => AddressBox.Text;
     internal bool AddressFocused => AddressBox.FocusState != FocusState.Unfocused;

@@ -128,7 +128,7 @@ jobs:
               echo "scripts/runs/tests_for.py is missing."
               exit 1
             fi
-            filter='AddressTests|IDNTests|BrowserModelTests|BrowserOffersTests|FieldAddressSearchTests|ResearchTests|SpaceProfileTests'
+            filter='AddressTests|IDNTests|BrowserModelTests|BrowserOffersTests|BrowserTabRowsTests|FieldAddressSearchTests|ResearchTests|SpaceProfileTests'
           fi
           echo "suites: ${filter:-none}"
           if [ -z "$filter" ] || [ "$filter" = all ]; then

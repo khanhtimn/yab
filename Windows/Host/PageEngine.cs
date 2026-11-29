@@ -6,7 +6,7 @@ namespace YabWindows;
 
 internal interface IPageEngine
 {
-    ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress);
+    ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress, Action pageFocused);
     Task ShutdownAsync() => Task.CompletedTask;
 }
 
@@ -14,6 +14,7 @@ internal interface ILivePage : IDisposable
 {
     FrameworkElement View { get; }
     Task InitializeAsync();
+    void SetVisible(bool visible);
     void Navigate(string url);
     void Reload();
     void RestoreFocus();
@@ -30,17 +31,18 @@ internal sealed class WebView2Engine(string dataRoot) : IPageEngine
 {
     private Task<CoreWebView2Environment>? environment;
 
-    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress)
+    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress, Action pageFocused)
     {
         environment ??= CoreWebView2Environment.CreateWithOptionsAsync(null, dataRoot, new()).AsTask();
-        return new WebView2Page(environment, selection, observe);
+        return new WebView2Page(environment, selection, observe, pageFocused);
     }
 }
 
 internal sealed class WebView2Page(
     Task<CoreWebView2Environment> environmentTask,
     BrowserSelection selection,
-    Action<PageObservation> observe) : ILivePage
+    Action<PageObservation> observe,
+    Action pageFocused) : ILivePage
 {
     private readonly WebView2 view = new();
     private bool closed;
@@ -59,12 +61,16 @@ internal sealed class WebView2Page(
             return;
 
         var core = view.CoreWebView2;
+        view.GotFocus += (_, _) => pageFocused();
+        view.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => pageFocused()), true);
         core.NavigationStarting += (_, args) =>
-            observe(new("started", selection.Surface, args.NavigationId));
+            observe(new("started", selection.Surface, args.NavigationId, args.Uri));
         core.NavigationCompleted += (_, args) =>
             observe(new("completed", selection.Surface, args.NavigationId,
                         args.IsSuccess ? core.Source : null, args.IsSuccess ? core.DocumentTitle : null));
     }
+
+    public void SetVisible(bool visible) => view.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
 
     public void Navigate(string url)
     {

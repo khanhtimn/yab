@@ -22,6 +22,7 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(YabFixture)' == 'true'">
     <Compile Include="../Tests/BrowserFixture.cs" Link="BrowserFixture.cs" />
+    <Compile Include="../Tests/BrowserMoveFixture.cs" Link="BrowserMoveFixture.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(YabFixture)' != 'true'">
     <Compile Remove="CefEngine.cs" />

@@ -22,6 +22,18 @@ Run the address-field fixture on an unlocked desktop.
 
 This run verifies the native offer order, full-screen state and shortcut, page reload, a search sent to a selected loopback route, a rendered drive file, and a UNC file offer. It checks the UNC URL without opening a network share.
 
+## Tabs and Spaces
+
+Use the Space picker to switch tab rows. **+ Space** creates a Space with the current website profile or separate sign-ins. **+** in the tab row opens a new tab. On a tab's context menu, use **Split with** to show two tabs or **Move to Space** to move a tab and its split partner. **Undo Move** returns the last move to its source Space. The address field also finds these commands when they are available.
+
+A move within a website profile parks and reattaches the same live pages. A move to a separate website profile opens fresh tabs there. The source stays selected after a move and the destination retains its existing selection. Deleting a Space keeps its website profile available to any surviving member Space.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Spaces
+
+This fixture uses native field commands, menus, the Space picker, and tab controls. It checks live document state across a same-profile move, cookie and storage isolation across profiles, split identity remapping, undo, and a fresh tab that still uses the shared profile after deletion.
+
+The Space fixture passed with both WebView2 composition and stock CEF on Windows 11 x64 build 26300. Add `-Engine cef` to repeat the cases with CEF.
+
 ## Compare the two engines
 
 Run on an unlocked desktop, one fixture at a time.
@@ -55,7 +67,14 @@ On Mac, run the normal Yab Dev build and the AddressTests, IDNTests, BrowserMode
 
 The C header describes the version and buffer ownership. Create takes UTF-8 JSON with `windowID`, optional `spaces`, and optional `searchTemplate`. Each Space has an `id`, `ownSignIns`, and optional `signInWith`. Omit `spaces` to use the default Space. Omit `searchTemplate` to use Google. An invalid template disables search for the model.
 
-The host serializes apply and read calls on the UI thread. `submit`, `selectSpace`, `replaceSurface`, and `observe` return the current `selection`, an `accepted` flag, and any `navigateTo` effect. An observation carries the tab ID, surface generation, and engine navigation ID.
+The host serializes apply and read calls on the UI thread. Every reply includes `accepted`, `selection`, `snapshot`, and `navigations`. The snapshot contains `activeSpaceID`, ordered `rows`, ordered `visibleSurfaces`, and `canUndoMove`. A row contains `id`, `name`, `profileID`, ordered `tabs`, optional `selectedTabID`, and `splits`. A tab contains `surface`, optional `url`, and optional `title`. A split contains `id`, `firstTabID`, and `secondTabID`.
+
+Key native pages by the whole `surface` (tab ID and generation). Show the snapshot's visible surfaces in pane order, park other live surfaces, and retire pages whose surface leaves the snapshot. Use the containing row's profile ID when creating a page. Each entry in `navigations` contains a `surface` and `url`. Apply it to that surface, or queue it until the surface is attached. A Space switch by itself produces no entry in `navigations`. The legacy `selection` and `navigateTo` support the single-page host. An empty row has no visible surfaces and projects a generation-zero surface in the legacy selection.
+
+- `newTab` appends and selects a blank tab, optionally submitting `text` to it. `selectTab` takes `tabID` in the current row. `splitTabs` takes `firstTabID` and `secondTabID` in pane order. `unsplitTab` takes either member's `tabID`.
+- `createSpace` takes `name` and `ownSignIns` and selects the new empty Space. With `ownSignIns: false`, the new Space uses the current website profile. `selectSpace` and `removeSpace` take `spaceID`.
+- `moveTab` takes `tabID` in the current row and destination `spaceID`. It moves both members of a split together and keeps the current Space. `undoMove` returns to the source Space and undoes the latest move. Crossing profiles creates fresh surfaces with the carried page addresses.
+- `observe` takes an observation carrying `kind`, `surface`, `navigationID`, and optional `url` and `title`. Parked pages can still report navigation. `focusSurface` takes a `surface` and accepts focus only for a current visible pane.
 
 - `offers` takes the current text, surface, and native command capabilities. It returns ordered offers and an offer context without starting navigation or running a command.
 - `activateOffer` takes the current text, surface, and capabilities, plus the original context and the chosen offer. It recomposes the offers and rejects stale input, navigation, or capability state. An accepted activation returns `navigateTo` or a `commandEffect` tied to the current surface.

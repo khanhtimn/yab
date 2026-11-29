@@ -7,15 +7,58 @@
     <Grid x:Name="Root" Loaded="OnLoaded">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
-        <TextBox x:Name="AddressBox" Margin="8" IsEnabled="False"
+        <Grid x:Name="SpaceControls" ColumnSpacing="8" Padding="8,8,8,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Space" VerticalAlignment="Center"/>
+            <ComboBox x:Name="SpacePicker" Grid.Column="1" MinWidth="128"
+                      AutomationProperties.Name="Space" AutomationProperties.AutomationId="SpacePicker"
+                      SelectionChanged="OnSpaceSelected"/>
+            <Button x:Name="NewSpaceButton" Grid.Column="2" Content="+ Space" AutomationProperties.Name="New Space"
+                    AutomationProperties.AutomationId="NewSpace" Click="OnNewSpaceClicked"/>
+            <Button x:Name="SpaceOptions" Grid.Column="3" Content="⋯"
+                    AutomationProperties.Name="Space options" AutomationProperties.AutomationId="SpaceOptions">
+                <Button.Flyout>
+                    <MenuFlyout>
+                        <MenuFlyoutItem Text="Delete Space" AutomationProperties.AutomationId="DeleteSpaceMenuItem"
+                                        Click="OnDeleteSpaceClicked"/>
+                    </MenuFlyout>
+                </Button.Flyout>
+            </Button>
+            <Button x:Name="UndoMoveButton" Grid.Column="5" Content="Undo Move" IsEnabled="False"
+                    AutomationProperties.AutomationId="UndoMove" Click="OnUndoMoveClicked"/>
+        </Grid>
+        <ScrollViewer Grid.Row="1" Margin="8,6,8,0" HorizontalScrollBarVisibility="Auto" HorizontalScrollMode="Enabled"
+                      VerticalScrollBarVisibility="Disabled" VerticalScrollMode="Disabled">
+            <StackPanel x:Name="TabControls" Orientation="Horizontal" Spacing="5">
+                <StackPanel x:Name="TabRow" Orientation="Horizontal" Spacing="5"
+                            AutomationProperties.Name="Tab row" AutomationProperties.AutomationId="TabRow"/>
+                <Button x:Name="NewTabButton" Content="+" AutomationProperties.Name="New Tab" AutomationProperties.AutomationId="NewTab"
+                        Click="OnNewTabClicked"/>
+            </StackPanel>
+        </ScrollViewer>
+        <TextBox x:Name="AddressBox" Grid.Row="2" Margin="8" IsEnabled="False"
                  AutomationProperties.Name="Address" AutomationProperties.AutomationId="Address"
                  PreviewKeyDown="OnAddressKeyDown" TextChanged="OnAddressTextChanged"
                  SizeChanged="OnAddressSizeChanged" />
-        <Grid x:Name="PagePanel" Grid.Row="1"/>
+        <Grid x:Name="PagePanel" Grid.Row="3" ColumnSpacing="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="SecondPane" Width="0"/>
+            </Grid.ColumnDefinitions>
+        </Grid>
         <!-- Keep pointer input in the popup when it overlaps the live page. -->
-        <Popup x:Name="OfferPopup" Canvas.ZIndex="1" ShouldConstrainToRootBounds="False">
+        <Popup x:Name="OfferPopup" Grid.RowSpan="4" Canvas.ZIndex="1" ShouldConstrainToRootBounds="False">
             <Border Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="4">

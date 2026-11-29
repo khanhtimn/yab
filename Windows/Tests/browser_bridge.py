@@ -90,8 +90,38 @@ def exercise(dll):
         assert "navigateTo" not in browser.command("submit", text="loose words")
 
 
+def exercise_moves(dll):
+    with closing(Browser(dll)) as browser:
+        source = browser.command("createSpace", name="Work", ownSignIns=True)["selection"]["spaceID"]
+        address = "http://127.0.0.1:8765/profile.html"
+        first = browser.command("submit", text=address)["selection"]["surface"]
+        second = browser.command("newTab", text=address + "?second")["selection"]["surface"]
+        browser.command("splitTabs", firstTabID=first["tabID"], secondTabID=second["tabID"])
+        target = browser.command("createSpace", name="Shared", ownSignIns=False)["selection"]["spaceID"]
+        browser.command("selectSpace", spaceID=source)
+        browser.command("observe", observation=dict(kind="started", surface=first, navigationID=1))
+        moved = browser.command("moveTab", tabID=first["tabID"], spaceID=target)
+        assert moved["accepted"] and moved["navigations"] == []
+        assert moved["snapshot"]["visibleSurfaces"] == []
+        addressed = browser.command("observe", observation=dict(kind="completed", surface=first, navigationID=1,
+                                                                url=address, title="Completed while parked"))
+        assert addressed["accepted"]
+        selected = browser.command("selectSpace", spaceID=target)
+        assert selected["snapshot"]["visibleSurfaces"] == [first, second]
+        assert selected["selection"]["profileID"] == source
+        undone = browser.command("undoMove")
+        assert undone["selection"]["spaceID"] == source
+        assert undone["snapshot"]["visibleSurfaces"] == [first, second]
+        browser.command("selectSpace", spaceID=target)
+        browser.command("removeSpace", spaceID=source)
+        assert browser.reply()["selection"]["profileID"] == source
+        assert not browser.command("observe", observation=dict(kind="started", surface=first, navigationID=2))["accepted"]
+
+
 if __name__ == "__main__":
     bridge, runtime = map(Path, sys.argv[1:])
     with os.add_dll_directory(str(runtime.resolve())):
-        exercise(ctypes.CDLL(str(bridge.resolve())))
+        dll = ctypes.CDLL(str(bridge.resolve()))
+        exercise(dll)
+        exercise_moves(dll)
     print("Windows browser ABI v1 offers, activation, and compatibility passed.")

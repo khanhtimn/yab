@@ -26,7 +26,7 @@ struct BrowserOffersTests {
     }
 
     @Test func literalDestinationsAndInvalidPathsNeverBecomeSearchOrCommandOffers() throws {
-        let browser = try #require(BrowserModel(spaces: [
+        var browser = try #require(BrowserModel(spaces: [
             .init(id: WebsiteProfileMembership.defaultID, ownSignIns: false),
         ], searchTemplate: "https://search.example/find?q=%s"))
         let surface = browser.selection.surface

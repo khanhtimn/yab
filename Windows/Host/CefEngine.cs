@@ -11,7 +11,7 @@ internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint windo
 {
     private bool initialized;
 
-    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress)
+    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress, Action pageFocused)
     {
         if (!Uri.TryCreate(fixtureOrigin, UriKind.Absolute, out var origin) ||
             origin.Scheme != "http" || origin.Host != "127.0.0.1" || origin.UserInfo.Length != 0)
@@ -28,7 +28,8 @@ internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint windo
         }
 
         var path = Path.Combine(dataRoot, $"profile-{selection.ProfileID:N}");
-        return new CefPage(appWindow, window, path, origin.GetLeftPart(UriPartial.Authority), dispatcher, selection, observe, focusAddress);
+        return new CefPage(appWindow, window, path, origin.GetLeftPart(UriPartial.Authority), dispatcher,
+                           selection, observe, focusAddress, pageFocused);
     }
 
     public async Task ShutdownAsync()
@@ -54,7 +55,7 @@ internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint windo
 
 internal sealed class CefPage(
     AppWindow appWindow, nint window, string profile, string origin, DispatcherQueue dispatcher, BrowserSelection selection,
-    Action<PageObservation> observe, Action focusAddress) : ILivePage
+    Action<PageObservation> observe, Action focusAddress, Action pageFocused) : ILivePage
 {
     private static readonly ConcurrentDictionary<ulong, CefPage> Pages = new();
     private static ulong nextID;
@@ -65,6 +66,7 @@ internal sealed class CefPage(
     private XamlRoot? xamlRoot;
     private nint handle;
     private bool disposed;
+    private bool visible;
 #if YAB_FIXTURE
     private int nextScript;
     private readonly Dictionary<int, TaskCompletionSource<string>> scripts = new();
@@ -101,6 +103,11 @@ internal sealed class CefPage(
     {
         if (handle == 0 || xamlRoot is null)
             return;
+        if (!visible)
+        {
+            CefNative.Resize(handle, 0, 0, 0, 0);
+            return;
+        }
         var point = view.TransformToVisual(null).TransformPoint(new(0, 0));
         var scale = xamlRoot.RasterizationScale;
         CefNative.Resize(handle, (int)Math.Round(point.X * scale), (int)Math.Round(point.Y * scale),
@@ -138,13 +145,16 @@ internal sealed class CefPage(
                 ready.TrySetException(new InvalidOperationException("The CEF browser closed during initialization."));
                 break;
             case CefNative.Event.Started:
-                observe(new("started", selection.Surface, value));
+                observe(new("started", selection.Surface, value, text));
                 break;
             case CefNative.Event.Completed:
                 observe(new("completed", selection.Surface, value, string.IsNullOrEmpty(text) ? null : text, detail));
                 break;
             case CefNative.Event.FocusAddress:
                 focusAddress();
+                break;
+            case CefNative.Event.PageFocused:
+                pageFocused();
                 break;
 #if YAB_FIXTURE
             case CefNative.Event.Script:
@@ -165,6 +175,13 @@ internal sealed class CefPage(
     {
         if (handle != 0)
             CefNative.Navigate(handle, url);
+    }
+
+    public void SetVisible(bool show)
+    {
+        visible = show;
+        view.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        Resize();
     }
 
     public void RestoreFocus()
@@ -219,7 +236,7 @@ internal sealed class CefPage(
 internal static partial class CefNative
 {
     private const string Library = "YabCef";
-    internal enum Event { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed }
+    internal enum Event { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused }
 
     [LibraryImport(Library, EntryPoint = "yab_cef_initialize", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int Initialize(string dataRoot, string processPath);

@@ -8,7 +8,10 @@ private struct Configuration: Decodable {
 }
 
 private struct Command: Decodable {
-    enum Operation: String, Decodable { case submit, selectSpace, replaceSurface, observe, offers, activateOffer }
+    enum Operation: String, Decodable {
+        case submit, selectSpace, replaceSurface, observe, offers, activateOffer
+        case newTab, selectTab, focusSurface, splitTabs, unsplitTab, createSpace, removeSpace, moveTab, undoMove
+    }
 
     let operation: Operation
     let text: String?
@@ -18,6 +21,11 @@ private struct Command: Decodable {
     let capabilities: BrowserCapabilities?
     let offerContext: BrowserOfferContext?
     let offer: BrowserOffer?
+    let tabID: UUID?
+    let firstTabID: UUID?
+    let secondTabID: UUID?
+    let name: String?
+    let ownSignIns: Bool?
 }
 
 // The caller serializes all access, including the two reads needed to copy a reply.
@@ -28,7 +36,7 @@ private final class BrowserHandle {
     init?(configuration: Configuration) {
         let spaces = configuration.spaces ?? [.init(id: WebsiteProfileMembership.defaultID, ownSignIns: false)]
         guard let model = BrowserModel(windowID: configuration.windowID, spaces: spaces, searchTemplate: configuration.searchTemplate),
-              let reply = try? JSONEncoder().encode(BrowserUpdate(selection: model.selection)) else { return nil }
+              let reply = try? JSONEncoder().encode(model.currentUpdate) else { return nil }
         self.model = model
         self.reply = reply
     }
@@ -54,6 +62,31 @@ private final class BrowserHandle {
             guard let text = command.text, let surface = command.surface,
                   let context = command.offerContext, let offer = command.offer else { return false }
             update = model.activateOffer(offer, from: context, text: text, on: surface, capabilities: command.capabilities ?? .init())
+        case .newTab:
+            update = model.newTab(text: command.text)
+        case .selectTab:
+            guard let id = command.tabID else { return false }
+            update = model.selectTab(id)
+        case .focusSurface:
+            guard let surface = command.surface else { return false }
+            update = model.focusSurface(surface)
+        case .splitTabs:
+            guard let first = command.firstTabID, let second = command.secondTabID else { return false }
+            update = model.splitTabs(first, second)
+        case .unsplitTab:
+            guard let id = command.tabID else { return false }
+            update = model.unsplitTab(id)
+        case .createSpace:
+            guard let name = command.name, let own = command.ownSignIns else { return false }
+            update = model.createSpace(name: name, ownSignIns: own)
+        case .removeSpace:
+            guard let id = command.spaceID else { return false }
+            update = model.removeSpace(id)
+        case .moveTab:
+            guard let tab = command.tabID, let to = command.spaceID else { return false }
+            update = model.moveTab(tab, to: to)
+        case .undoMove:
+            update = model.undoMove()
         }
         guard let encoded = try? JSONEncoder().encode(update) else { return false }
         reply = encoded

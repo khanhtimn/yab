@@ -57,6 +57,7 @@ public sealed partial class MainWindow
         };
         AddFieldShortcut(VirtualKey.R, VirtualKeyModifiers.Control, "refresh");
         AddFieldShortcut(VirtualKey.F11, VirtualKeyModifiers.None, "full screen");
+        AddFieldShortcut(VirtualKey.T, VirtualKeyModifiers.Control, "new tab");
     }
 
     private void AddFieldShortcut(VirtualKey key, VirtualKeyModifiers modifiers, string command)
@@ -64,7 +65,7 @@ public sealed partial class MainWindow
         var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
         accelerator.Invoked += (_, args) =>
         {
-            if (!closed && !composingAddress && RunExactCommand(command))
+            if (!closed && !presenting && !composingAddress && RunExactCommand(command))
                 args.Handled = true;
         };
         Root.KeyboardAccelerators.Add(accelerator);
@@ -166,7 +167,7 @@ public sealed partial class MainWindow
             offer.Kind == "search" ? $"Search for “{field.Context.Text.Trim()}”" : offer.Label,
             offer.Kind switch
             {
-                "command" => offer.Command?.Shortcut,
+                "command" => offer.Command?.Shortcut is { Length: > 0 } shortcut ? shortcut : null,
                 "history" => "History",
                 "search" => offer.Label == "www.google.com" ? "Google" : offer.Label,
                 _ => null,
@@ -208,8 +209,10 @@ public sealed partial class MainWindow
             RefreshOffers();
     }
 
-    private void ApplyFieldUpdate(BrowserUpdate update)
+    private async void ApplyFieldUpdate(BrowserUpdate update)
     {
+        if (update.CommandEffect is { } command && command.Surface == surface)
+            SetCommittedAddress(update.Selection.Url);
         switch (update.CommandEffect)
         {
             case { ID: "reload" } effect when effect.Surface == surface:
@@ -218,16 +221,30 @@ public sealed partial class MainWindow
             case { ID: "fullScreen", IsFullScreen: bool enter } effect when effect.Surface == surface:
                 SetFullScreen(enter);
                 break;
+            case { ID: "newTab" } effect when effect.Surface == surface:
+                await NewTabAsync();
+                break;
+            case { ID: "newSpace" } effect when effect.Surface == surface:
+                await NewSpaceAsync();
+                break;
+            case { ID: "deleteSpace" } effect when effect.Surface == surface:
+                await DeleteSpaceAsync();
+                break;
+            case { ID: "moveToSpace" } effect when effect.Surface == surface:
+                ShowTabMenu(effect.Surface.TabID, moves: true);
+                break;
+            case { ID: "splitWith" } effect when effect.Surface == surface:
+                ShowTabMenu(effect.Surface.TabID, moves: false);
+                break;
+            case { ID: "closeSplit" } effect when effect.Surface == surface:
+                await RunWindowCommand(() => browser.UnsplitTab(effect.Surface.TabID));
+                break;
+            case { ID: "undoMove" } effect when effect.Surface == surface:
+                await RunWindowCommand(browser.UndoMove);
+                break;
         }
-        if (update.NavigateTo is { } url)
-        {
-            SetCommittedAddress(url);
-            page?.Navigate(url);
-        }
-        else if (update.CommandEffect is not null)
-        {
-            SetCommittedAddress(update.Selection.Url);
-        }
+        if (update.Navigations.Length != 0)
+            await RunWindowCommand(() => update);
     }
 
     private void OnAddressKeyDown(object sender, KeyRoutedEventArgs args)

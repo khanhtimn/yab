@@ -4,11 +4,13 @@ package struct WebsiteProfileMembership: Codable {
     package static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
 
     package let id: UUID
+    let name: String?
     let ownSignIns: Bool
     let signInWith: UUID?
 
-    package init(id: UUID, ownSignIns: Bool, signInWith: UUID? = nil) {
+    package init(id: UUID, ownSignIns: Bool, signInWith: UUID? = nil, name: String? = nil) {
         self.id = id
+        self.name = name
         self.ownSignIns = ownSignIns
         self.signInWith = signInWith
     }

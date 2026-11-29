@@ -12,7 +12,7 @@
 #include <filesystem>
 
 namespace {
-enum class Event : int { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed };
+enum class Event : int { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused };
 using Callback = void (*)(uint64_t page, Event event, uint64_t id, const wchar_t* text, const wchar_t* title);
 std::atomic<int> openPages = 0;
 std::atomic<bool> pageShutdownFailed = false;
@@ -39,7 +39,7 @@ private:
 };
 
 class Page final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler,
-                   public CefKeyboardHandler, public CefRequestHandler, public CefResourceRequestHandler,
+                   public CefKeyboardHandler, public CefFocusHandler, public CefRequestHandler, public CefResourceRequestHandler,
                    public CefDevToolsMessageObserver {
 public:
     Page(uint64_t page, HWND parent, const wchar_t* origin, Callback callback)
@@ -71,6 +71,7 @@ public:
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
     CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+    CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
 
     bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
@@ -138,7 +139,7 @@ public:
         frame_ = frame->GetIdentifier();
         url_ = frame->GetURL();
         ++navigation_;
-        Emit(Event::Started, navigation_);
+        Emit(Event::Started, navigation_, url_);
     }
 
     void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int status) override {
@@ -159,6 +160,8 @@ public:
             url_.clear();
         }
     }
+
+    void OnGotFocus(CefRefPtr<CefBrowser>) override { Emit(Event::PageFocused); }
 
     bool OnPreKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& event, CefEventHandle, bool*) override {
         if (event.type != KEYEVENT_RAWKEYDOWN || event.windows_key_code != 'L' ||
@@ -185,7 +188,7 @@ public:
     void Resize(CefRect bounds) {
         bounds_ = bounds;
         if (browser_) {
-            if (IsIconic(parent_) || !IsWindowVisible(parent_)) {
+            if (bounds.width <= 0 || bounds.height <= 0 || IsIconic(parent_) || !IsWindowVisible(parent_)) {
                 ShowWindow(slot_, SW_HIDE);
                 return;
             }

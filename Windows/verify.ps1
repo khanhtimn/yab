@@ -1,6 +1,7 @@
 param(
     [switch]$SkipBuild,
     [Alias('Field')][switch]$VerifyField,
+    [switch]$Spaces,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2'
 )
 
@@ -53,6 +54,11 @@ public static class FixtureDesktop {
         return result.ToString();
     }
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    public static void PressEnter() {
+        keybd_event(13, 0, 0, UIntPtr.Zero);
+        keybd_event(13, 0, 2, UIntPtr.Zero);
+    }
 
     public static Rect Frame(IntPtr window) {
         const int ExtendedFrameBounds = 9;
@@ -169,6 +175,111 @@ function Focus-Address {
     $null = Wait-For 'Address has keyboard focus' { $field.Current.HasKeyboardFocus }
 }
 
+function Find-VisibleControl([string]$Value, [switch]$ByName, [string]$Type) {
+    $property = if ($ByName) { [Windows.Automation.AutomationElement]::NameProperty }
+                else { [Windows.Automation.AutomationElement]::AutomationIdProperty }
+    $condition = [Windows.Automation.PropertyCondition]::new($property, $Value)
+    Wait-For $Value {
+        $window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
+            Where-Object { !$_.Current.IsOffscreen -and $_.Current.IsEnabled -and
+                (!$Type -or $_.Current.ControlType.ProgrammaticName -eq "ControlType.$Type") } |
+            Select-Object -First 1
+    }
+}
+
+function Invoke-NativeControl($Element) {
+    $pattern = $null
+    if ($Element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+        $pattern.Invoke()
+    } else {
+        $bounds = $Element.Current.BoundingRectangle
+        [void][FixtureDesktop]::Click($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),
+            [int]($bounds.Top + $bounds.Height / 2))
+    }
+}
+
+function Select-FixtureSpace([string]$Name) {
+    $picker = Find-VisibleControl 'SpacePicker'
+    $expand = $picker.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $expand.Expand()
+    $choice = Find-VisibleControl $Name -ByName -Type 'ListItem'
+    $choice.GetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    if ($expand.Current.ExpandCollapseState -eq [Windows.Automation.ExpandCollapseState]::Expanded) {
+        $expand.Collapse()
+    }
+}
+
+function Submit-FixtureAddress([string]$Text) {
+    Focus-Address
+    $value.SetValue($Text)
+    $null = Wait-For 'entered address has keyboard focus' {
+        $field.Current.HasKeyboardFocus -and $value.Current.Value -eq $Text
+    }
+    if (![FixtureDesktop]::OwnsForeground($browser.MainWindowHandle)) {
+        throw 'The fixture no longer owns keyboard input.'
+    }
+    [FixtureDesktop]::PressEnter()
+}
+
+function Select-NamedMenuItem([string]$Parent, [string]$Name) {
+    $branch = Find-VisibleControl $Parent -ByName -Type 'MenuItem'
+    $branch.GetCurrentPattern([Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+    Invoke-NativeControl (Find-VisibleControl $Name -ByName -Type 'MenuItem')
+}
+
+function Save-FixtureStage([string]$Stage) {
+    $null = Wait-For $Stage { Test-Path "$evidence/$Stage.ready" }
+    Save-Window $browser.MainWindowHandle $Stage
+    New-Item -ItemType File "$evidence/$Stage.continue" | Out-Null
+}
+
+function Verify-SpaceMoves {
+    $null = Wait-For 'new split tab' { Test-Path "$evidence/new-split-tab.ready" }
+    Invoke-NativeControl (Find-VisibleControl 'NewTab')
+    $null = Wait-For 'new native tab ready' { Test-Path "$evidence/partner-address.ready" }
+    Submit-FixtureAddress "127.0.0.1:$port/profile.html?mode=partner"
+    $null = Wait-For 'split command' { Test-Path "$evidence/split-tabs.ready" }
+    Submit-FixtureAddress 'split with'
+    Select-NamedMenuItem 'Split with' 'Shared website profile'
+    Save-FixtureStage 'before-space-move'
+
+    $null = Wait-For 'same-profile move' { Test-Path "$evidence/move-to-shared.ready" }
+    Submit-FixtureAddress 'move to space'
+    Select-NamedMenuItem 'Move to Space' 'Shared'
+    $null = Wait-For 'moved tab in Shared' { Test-Path "$evidence/shared-tab.ready" }
+    Select-FixtureSpace 'Shared'
+    Invoke-NativeControl (Find-VisibleControl ("Tab-" + (Get-Content "$evidence/shared-tab.ready" -Raw).Trim()))
+    Save-FixtureStage 'shared-split'
+
+    $null = Wait-For 'cross-profile move' { Test-Path "$evidence/move-to-separate.ready" }
+    Submit-FixtureAddress 'move to space'
+    Select-NamedMenuItem 'Move to Space' 'Separate'
+    $null = Wait-For 'moved tab in Separate' { Test-Path "$evidence/separate-tab.ready" }
+    Select-FixtureSpace 'Separate'
+    Invoke-NativeControl (Find-VisibleControl ("Tab-" + (Get-Content "$evidence/separate-tab.ready" -Raw).Trim()))
+    Save-FixtureStage 'separate-split'
+
+    $null = Wait-For 'undo move fixture' { Test-Path "$evidence/undo-space-move.ready" }
+    Invoke-NativeControl (Find-VisibleControl 'UndoMove')
+    $null = Wait-For 'delete profile origin' { Test-Path "$evidence/delete-origin.ready" }
+    Select-FixtureSpace 'Work'
+    Invoke-NativeControl (Find-VisibleControl 'SpaceOptions')
+    Invoke-NativeControl (Find-VisibleControl 'DeleteSpaceMenuItem')
+    Invoke-NativeControl (Find-VisibleControl 'Delete Space' -ByName -Type 'Button')
+    $null = Wait-For 'reopen Shared after deletion' { Test-Path "$evidence/reopen-shared.ready" }
+    Invoke-NativeControl (Find-VisibleControl 'NewTab')
+    $null = Wait-For 'new Shared tab ready' { Test-Path "$evidence/shared-address.ready" }
+    Submit-FixtureAddress "127.0.0.1:$port/profile.html?mode=partner"
+    Save-FixtureStage 'shared-after-delete'
+    $null = Wait-For 'create another shared Space' { Test-Path "$evidence/new-space-after-delete.ready" }
+    Invoke-NativeControl (Find-VisibleControl 'NewSpace')
+    $spaceName = Find-VisibleControl 'SpaceName'
+    $spaceName.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('Still shared')
+    Invoke-NativeControl (Find-VisibleControl 'Create' -ByName -Type 'Button')
+    $null = Wait-For 'new shared Space ready' { Test-Path "$evidence/new-space-address.ready" }
+    Submit-FixtureAddress "127.0.0.1:$port/profile.html?mode=read"
+}
+
 $evidence = (New-Item -ItemType Directory -Path (Join-Path $build ("verify-$Engine-" + [Guid]::NewGuid().ToString('N')))).FullName
 Write-Output "Windows evidence $evidence"
 $python = $env:YAB_PYTHON
@@ -183,6 +294,7 @@ try {
     $env:YAB_WINDOWS_FIXTURE_ORIGIN = "http://127.0.0.1:$port"
     $env:YAB_WINDOWS_ENGINE = $Engine
     $env:YAB_WINDOWS_VERIFY_FIELD = if ($VerifyField) { '1' } else { '0' }
+    $env:YAB_WINDOWS_VERIFY_SPACES = if ($Spaces) { '1' } else { '0' }
     $appDir = Split-Path $app -Parent
     $runtime = (Get-Content "$appDir/swift-runtime.txt" -Raw).Trim()
     $env:DOTNET_ROOT = (Get-Content "$appDir/dotnet-root.txt" -Raw).Trim()
@@ -293,6 +405,7 @@ try {
         $null = Wait-For 'UNC file offer' { Test-Path "$evidence/unc-offer.ready" }
         Send-FixtureKeys '{ESC}'
     }
+    if ($Spaces) { Verify-SpaceMoves }
     $null = Wait-For 'focus comparison' { Test-Path "$evidence/result.txt" }
     if ($VerifyField -and @(Select-String -LiteralPath "$evidence/http.log" -SimpleMatch 'GET /profile.html?mode=search&q=').Count -ne 1) {
         throw 'Expected exactly one request to the selected search route.'
@@ -305,6 +418,7 @@ try {
     if ($browser.ExitCode -ne 0) { throw "The fixture host exited with code $($browser.ExitCode)." }
     Get-Content "$evidence/result.txt"
     if ($VerifyField) { Get-Content "$evidence/field-pass.txt" }
+    if ($Spaces) { Get-Content "$evidence/spaces-pass.txt" }
 } finally {
     if ($browser -and !$browser.HasExited) {
         [void]$browser.CloseMainWindow()

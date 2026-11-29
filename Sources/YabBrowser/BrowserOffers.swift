@@ -42,6 +42,7 @@ package struct BrowserOffer: Codable, Equatable {
 
 package enum BrowserCommandID: String, Codable, CaseIterable {
     case reload, fullScreen
+    case newTab, newSpace, deleteSpace, moveToSpace, splitWith, closeSplit, undoMove
 }
 
 package struct BrowserCommandOffer: Codable, Equatable {
@@ -59,7 +60,7 @@ package struct BrowserCommandEffect: Codable {
 }
 
 extension BrowserCommandID {
-    func offer(matching text: String, capabilities: BrowserCapabilities) -> BrowserOffer? {
+    func offer(matching text: String, capabilities: BrowserCapabilities, tabCommands: Set<BrowserCommandID>) -> BrowserOffer? {
         switch self {
         case .reload:
             guard capabilities.canReload else { return nil }
@@ -68,6 +69,23 @@ extension BrowserCommandID {
             guard capabilities.canFullScreen else { return nil }
             return offer(matching: text, label: capabilities.isFullScreen ? "Exit Full Screen" : "Enter Full Screen",
                          aliases: ["full screen"], shortcut: "F11", isOn: capabilities.isFullScreen)
+        default:
+            guard tabCommands.contains(self) else { return nil }
+            let (label, aliases, shortcut) = tabCommand
+            return offer(matching: text, label: label, aliases: aliases, shortcut: shortcut)
+        }
+    }
+
+    private var tabCommand: (String, [String], String) {
+        switch self {
+        case .newTab: ("New Tab", ["add tab"], "Ctrl+T")
+        case .newSpace: ("New Space", ["add space"], "")
+        case .deleteSpace: ("Delete Space", ["remove space"], "")
+        case .moveToSpace: ("Move to Space", ["move tab to space", "move split to space"], "")
+        case .splitWith: ("Split with", ["split tab"], "")
+        case .closeSplit: ("Close Split", ["unsplit"], "")
+        case .undoMove: ("Undo Move", ["undo tab move"], "")
+        case .reload, .fullScreen: preconditionFailure("Page commands have their own presentation.")
         }
     }
 

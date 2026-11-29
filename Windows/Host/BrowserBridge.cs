@@ -3,10 +3,19 @@ using System.Text.Json;
 
 namespace YabWindows;
 
-internal sealed record SpaceMembership(Guid ID, bool OwnSignIns, Guid? SignInWith = null);
+internal sealed record SpaceMembership(Guid ID, bool OwnSignIns, Guid? SignInWith = null, string? Name = null);
 internal sealed record PageSurface(Guid TabID, ulong Generation);
 internal sealed record BrowserSelection(Guid WindowID, Guid SpaceID, Guid ProfileID, PageSurface Surface, string? Url, string? Title);
-internal sealed record BrowserUpdate(BrowserSelection Selection, string? NavigateTo, bool Accepted,
+internal sealed record BrowserSnapshot(Guid ActiveSpaceID, BrowserRow[] Rows, PageSurface[] VisibleSurfaces, bool CanUndoMove);
+internal sealed record BrowserRow(Guid ID, string Name, Guid ProfileID, BrowserTab[] Tabs, Guid? SelectedTabID, BrowserSplit[] Splits);
+internal sealed record BrowserTab(PageSurface Surface, string? Url, string? Title);
+internal sealed record BrowserSplit(Guid ID, Guid FirstTabID, Guid SecondTabID)
+{
+    public bool Contains(Guid tabID) => FirstTabID == tabID || SecondTabID == tabID;
+}
+internal sealed record BrowserNavigation(PageSurface Surface, string Url);
+internal sealed record BrowserUpdate(BrowserSelection Selection, BrowserSnapshot Snapshot, BrowserNavigation[] Navigations,
+                                     string? NavigateTo, bool Accepted,
                                      BrowserFieldOffers? Field = null, BrowserCommandEffect? CommandEffect = null);
 internal sealed record PageObservation(string Kind, PageSurface Surface, ulong NavigationID, string? Url = null, string? Title = null);
 internal sealed record BrowserCapabilities(bool CanReload = false, bool CanFullScreen = false, bool IsFullScreen = false);
@@ -37,6 +46,15 @@ internal sealed partial class BrowserBridge : IDisposable
     internal BrowserUpdate SelectSpace(Guid spaceID) => Apply(new { operation = "selectSpace", spaceID });
     internal BrowserUpdate ReplaceSurface() => Apply(new { operation = "replaceSurface" });
     internal BrowserUpdate Observe(PageObservation observation) => Apply(new { operation = "observe", observation });
+    internal BrowserUpdate NewTab() => Apply(new { operation = "newTab" });
+    internal BrowserUpdate SelectTab(Guid tabID) => Apply(new { operation = "selectTab", tabID });
+    internal BrowserUpdate FocusSurface(PageSurface surface) => Apply(new { operation = "focusSurface", surface });
+    internal BrowserUpdate SplitTabs(Guid firstTabID, Guid secondTabID) => Apply(new { operation = "splitTabs", firstTabID, secondTabID });
+    internal BrowserUpdate UnsplitTab(Guid tabID) => Apply(new { operation = "unsplitTab", tabID });
+    internal BrowserUpdate CreateSpace(string name, bool ownSignIns) => Apply(new { operation = "createSpace", name, ownSignIns });
+    internal BrowserUpdate RemoveSpace(Guid spaceID) => Apply(new { operation = "removeSpace", spaceID });
+    internal BrowserUpdate MoveTab(Guid tabID, Guid spaceID) => Apply(new { operation = "moveTab", tabID, spaceID });
+    internal BrowserUpdate UndoMove() => Apply(new { operation = "undoMove" });
     internal BrowserUpdate Offers(string text, PageSurface surface, BrowserCapabilities capabilities) =>
         Apply(new { operation = "offers", text, surface, capabilities });
     internal BrowserUpdate ActivateOffer(string text, PageSurface surface, BrowserCapabilities capabilities,
