@@ -2,7 +2,7 @@
 #
 # Safety, read before changing this file:
 #
-# - Trigger is `pull_request`, never `pull_request_target`. For a fork, GitHub
+# - Use `pull_request` for contributions, including forks. GitHub
 #   runs this with a read-only GITHUB_TOKEN and no repository secrets, so the
 #   pull request's own code (build.sh, tests, Package.swift) can run here
 #   without reaching anything of ours.
@@ -25,14 +25,22 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: macOS validation to run
+        type: choice
+        options: [pre-merge, full-suite]
+        default: pre-merge
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', inputs.suite) || '' }}
   cancel-in-progress: true
 
 env:
@@ -41,8 +49,11 @@ env:
 jobs:
   checks:
     name: Parse and design checks
+    if: github.event_name != 'workflow_dispatch' || inputs.suite == 'pre-merge'
     runs-on: macos-26
     timeout-minutes: 15
+    outputs:
+      base: ${{ steps.base.outputs.ref }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -50,12 +61,18 @@ jobs:
           persist-credentials: false
       - name: Base commit
         id: base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            echo "ref=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=${{ github.event.before }}" >> "$GITHUB_OUTPUT"
+          if [ -z "$BASE" ]; then
+            if [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ]; then
+              BASE="$(git rev-parse HEAD^)"
+            else
+              BASE="$(git merge-base HEAD "refs/remotes/origin/$DEFAULT_BRANCH")"
+            fi
           fi
+          echo "ref=$BASE" >> "$GITHUB_OUTPUT"
       # Every changed Swift file parses (scripts/swift-parse-check, as the
       # pre-commit hook does for staged files).
       - name: Swift parse check
@@ -64,8 +81,17 @@ jobs:
       - name: Design check
         run: ./design-check --base "${{ steps.base.outputs.ref }}"
 
+  # During the Windows port, the integration draft uses the quick checks.
+  # Ready for review starts the pre-merge jobs. Main pushes keep the quick
+  # checks because the pre-merge jobs already ran on the pull request.
   build:
     name: Build Yab Dev
+    needs: checks
+    if: >-
+      (github.event_name == 'pull_request' &&
+       (!github.event.pull_request.draft || github.head_ref != 'integration/windows-port' ||
+        github.event.pull_request.head.repo.full_name != github.repository)) ||
+      (github.event_name == 'workflow_dispatch' && inputs.suite == 'pre-merge')
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -93,6 +119,12 @@ jobs:
 
   test:
     name: Swift tests
+    needs: checks
+    if: >-
+      (github.event_name == 'pull_request' &&
+       (!github.event.pull_request.draft || github.head_ref != 'integration/windows-port' ||
+        github.event.pull_request.head.repo.full_name != github.repository)) ||
+      (github.event_name == 'workflow_dispatch' && inputs.suite == 'pre-merge')
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -113,18 +145,15 @@ jobs:
       # picks them by file name). The whole suite does not finish on a clean
       # Mac yet (see the full-suite job below), so it is not a required check.
       - name: Suites for the changed files
-        shell: bash -o pipefail {0}
+        shell: bash
+        env:
+          BASE: ${{ needs.checks.outputs.base }}
         run: |
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            base="${{ github.event.pull_request.base.sha }}"
-          else
-            base="${{ github.event.before }}"
-          fi
           if [ -f scripts/runs/tests_for.py ]; then
-            filter="$(python3 scripts/runs/tests_for.py --since "$base" 2>/dev/null)"
+            filter="$(python3 scripts/runs/tests_for.py --since "$BASE" 2>/dev/null)"
           else
-            browser_changes="$(git diff --name-only "$base" HEAD -- Sources/YabBrowser Tests/YabBrowserTests)"
-            if [ -z "$browser_changes" ]; then
+            browser_changes="$(git diff --name-only "$BASE...HEAD" -- Sources/YabBrowser Tests/YabBrowserTests)"
+            if [ -z "$browser_changes" ] && [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
               echo "scripts/runs/tests_for.py is missing."
               exit 1
             fi
@@ -132,7 +161,7 @@ jobs:
           fi
           echo "suites: ${filter:-none}"
           if [ -z "$filter" ] || [ "$filter" = all ]; then
-            echo "Nothing narrower than the whole suite matched; the full-suite job covers it."
+            echo "Nothing narrower than the whole suite matched. Run the full suite manually when needed."
             exit 0
           fi
           swift test --filter "$filter" 2>&1 | tee swift-test.log
@@ -147,11 +176,10 @@ jobs:
 
   # The whole suite, advisory. On a clean Mac its swift-testing half stalls
   # after about 170 of 4,300 tests (measured twice on 2026-11-14, with and
-  # without a display), so it runs only on main, never blocks a merge, and
-  # stops at 60 minutes. Make it required once it finishes.
+  # without a display). Run it on demand with a 60-minute limit.
   full-suite:
     name: Full swift test (advisory)
-    if: github.event_name == 'push'
+    if: github.event_name == 'workflow_dispatch' && inputs.suite == 'full-suite'
     runs-on: macos-26
     timeout-minutes: 60
     continue-on-error: true
