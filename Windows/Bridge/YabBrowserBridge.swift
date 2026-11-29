@@ -12,8 +12,8 @@ private struct Command: Decodable {
     enum Operation: String, Decodable {
         case submit, selectSpace, replaceSurface, observe, offers, activateOffer
         case newTab, selectTab, focusSurface, splitTabs, unsplitTab, createSpace, removeSpace, moveTab, undoMove
-        case current, openWindow, createFolder, updateFolder, removeFolder, setFolderOpen
-        case setTabPlacement, reorderTab, closeTab, setAgentAttention
+        case current, openWindow, closeWindow, createFolder, updateFolder, removeFolder, setFolderOpen
+        case setTabPlacement, pinTab, reorderTab, closeTab, setAgentAttention
     }
 
     let operation: Operation
@@ -40,6 +40,7 @@ private struct Command: Decodable {
     let share: Double?
     let nextTabID: UUID?
     let needed: Bool?
+    let sourceWindowID: UUID?
 
     func apply(to model: inout BrowserModel) -> BrowserUpdate? {
         switch operation {
@@ -84,7 +85,7 @@ private struct Command: Decodable {
             return model.undoMove()
         case .createFolder:
             guard let name else { return nil }
-            return model.createFolder(name: name, parentID: parentID)
+            return model.createFolder(name: name, parentID: parentID, tabID: tabID)
         case .updateFolder:
             guard let folder else { return nil }
             return model.updateFolder(folder)
@@ -97,6 +98,9 @@ private struct Command: Decodable {
         case .setTabPlacement:
             guard let tabID, let placement else { return nil }
             return model.setTabPlacement(tabID, placement: placement, folderID: folderID, pin: pin, name: name, customMark: customMark)
+        case .pinTab:
+            guard let tabID else { return nil }
+            return model.pinTab(tabID)
         case .reorderTab:
             guard let tabID, let nextTabID else { return nil }
             return model.reorderTab(tabID, before: nextTabID)
@@ -106,7 +110,7 @@ private struct Command: Decodable {
         case .setAgentAttention:
             guard let tabID, let needed else { return nil }
             return model.setAgentAttention(tabID, needed: needed)
-        case .current, .openWindow, .offers:
+        case .current, .openWindow, .closeWindow, .offers:
             return nil
         }
     }
@@ -145,8 +149,10 @@ private final class BrowserHandle {
         let update: BrowserUpdate?
         switch command.operation {
         case .openWindow:
-            guard session.openWindow(id) else { return false }
+            guard session.openWindow(id, from: command.sourceWindowID) else { return false }
             update = session.update(for: id)
+        case .closeWindow:
+            update = session.closeWindow(id)
         case .current:
             update = session.update(for: id)
         case .offers:

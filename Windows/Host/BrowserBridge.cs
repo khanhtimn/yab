@@ -13,7 +13,7 @@ internal enum BrowserTabPlacement { Today, Kept, Pin, SharedPin }
 internal enum BrowserTabPrivacy { Regular, Private, Agent }
 internal sealed record BrowserFolder(Guid ID, string Name, Guid? ParentID, bool Open, string? CustomMark, string? Color);
 internal sealed record BrowserTab(PageSurface Surface, string? Url, string? Title, BrowserTabPlacement Placement,
-                                  BrowserTabPrivacy Privacy, Guid? MirrorID, Guid? FolderID, string? Pin,
+                                  BrowserTabPrivacy Privacy, bool CanPlace, Guid? MirrorID, Guid? FolderID, string? Pin,
                                   string? Name, string? CustomMark, string? Home, string? HomeTitle);
 internal sealed record BrowserSplit(Guid ID, Guid FirstTabID, Guid SecondTabID, double Share)
 {
@@ -25,7 +25,8 @@ internal sealed record BrowserUpdate(BrowserSelection Selection, BrowserSnapshot
                                      BrowserFieldOffers? Field = null, BrowserCommandEffect? CommandEffect = null,
                                      ulong SessionRevision = 0);
 internal sealed record PageObservation(string Kind, PageSurface Surface, ulong NavigationID, string? Url = null, string? Title = null);
-internal sealed record BrowserCapabilities(bool CanReload = false, bool CanFullScreen = false, bool IsFullScreen = false);
+internal sealed record BrowserCapabilities(bool CanReload = false, bool CanFullScreen = false, bool IsFullScreen = false,
+                                           bool CanOpenWindow = false);
 internal sealed record BrowserOfferContext(string Text, PageSurface Surface, ulong? NavigationID, bool IsNavigating);
 internal sealed record BrowserFieldOffers(BrowserOfferContext Context, BrowserOffer[] Offers);
 internal sealed record BrowserOffer(string Kind, string Label, string? Url, BrowserCommandOffer? Command);
@@ -79,9 +80,11 @@ internal sealed partial class BrowserBridge : IDisposable
     internal BrowserUpdate RemoveSpace(Guid spaceID) => Apply(new { operation = "removeSpace", spaceID });
     internal BrowserUpdate MoveTab(Guid tabID, Guid spaceID) => Apply(new { operation = "moveTab", tabID, spaceID });
     internal BrowserUpdate UndoMove() => Apply(new { operation = "undoMove" });
-    internal BrowserUpdate CreateFolder(string name, Guid? parentID = null) => Apply(new { operation = "createFolder", name, parentID });
+    internal BrowserUpdate CreateFolder(string name, Guid? parentID = null, Guid? tabID = null) =>
+        Apply(new { operation = "createFolder", name, parentID, tabID });
     internal BrowserUpdate UpdateFolder(BrowserFolder folder) => Apply(new { operation = "updateFolder", folder });
     internal BrowserUpdate RemoveFolder(Guid folderID) => Apply(new { operation = "removeFolder", folderID });
+    internal BrowserUpdate PinTab(Guid tabID) => Apply(new { operation = "pinTab", tabID });
     internal BrowserUpdate SetFolderOpen(Guid folderID, bool open) => Apply(new { operation = "setFolderOpen", folderID, open });
     internal BrowserUpdate SetTabPlacement(Guid tabID, BrowserTabPlacement placement, Guid? folderID = null,
                                            string? pin = null, string? name = null, string? customMark = null) =>
@@ -157,14 +160,22 @@ internal sealed partial class BrowserBridge : IDisposable
             }
         }
 
-        internal BrowserBridge ForWindow(Guid id)
+        internal BrowserBridge ForWindow(Guid id, Guid? sourceWindowID = null)
         {
             if (!windows.Contains(id))
             {
-                Invoke(id, new { operation = "openWindow" });
+                Invoke(id, new { operation = "openWindow", sourceWindowID });
                 windows.Add(id);
             }
             return new BrowserBridge(this, id, ownsSession: false);
+        }
+
+        internal void CloseWindow(Guid id)
+        {
+            if (windows.Count < 2 || !windows.Contains(id))
+                return;
+            Invoke(id, new { operation = "closeWindow" });
+            windows.Remove(id);
         }
 
         internal BrowserUpdate Invoke<T>(Guid windowID, T command, bool storeChange = true)

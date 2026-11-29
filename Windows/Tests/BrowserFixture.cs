@@ -234,7 +234,12 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
 
     private async Task SignalPagePointAsync(MainWindow window, string selector, string stage)
     {
-        var page = window.Page!;
+        var (x, y) = await PagePointAsync(window.Page!, selector);
+        Signal(stage, $"{x}\n{y}");
+    }
+
+    internal static async Task<(int X, int Y)> PagePointAsync(ILivePage page, string selector)
+    {
         var offset = page.View.TransformToVisual(null).TransformPoint(new(0, 0));
         var center = await page.ReadFixtureAsync($$"""
             (() => {
@@ -244,7 +249,7 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
             """);
         var point = JsonSerializer.Deserialize<double[]>(center)!;
         var scale = page.View.XamlRoot.RasterizationScale;
-        Signal(stage, $"{(int)Math.Round((offset.X + point[0]) * scale)}\n{(int)Math.Round((offset.Y + point[1]) * scale)}");
+        return ((int)Math.Round((offset.X + point[0]) * scale), (int)Math.Round((offset.Y + point[1]) * scale));
     }
 
     private static async Task<JsonElement> ReadFocusAsync(MainWindow window, string script,

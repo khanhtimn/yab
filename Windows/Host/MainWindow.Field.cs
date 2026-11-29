@@ -58,6 +58,7 @@ public sealed partial class MainWindow
         AddFieldShortcut(VirtualKey.R, VirtualKeyModifiers.Control, "refresh");
         AddFieldShortcut(VirtualKey.F11, VirtualKeyModifiers.None, "full screen");
         AddFieldShortcut(VirtualKey.T, VirtualKeyModifiers.Control, "new tab");
+        AddFieldShortcut(VirtualKey.N, VirtualKeyModifiers.Control, "new window");
     }
 
     private void AddFieldShortcut(VirtualKey key, VirtualKeyModifiers modifiers, string command)
@@ -151,7 +152,8 @@ public sealed partial class MainWindow
     private BrowserCapabilities FieldCapabilities(BrowserSelection selection) =>
         new(AddressBox.IsEnabled && page is not null && selection.Url is not null,
             AddressBox.IsEnabled,
-            AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen);
+            AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen,
+            openWindow is not null);
 
     private BrowserFieldOffers? QueryField(string text)
     {
@@ -241,6 +243,30 @@ public sealed partial class MainWindow
                 break;
             case { ID: "undoMove" } effect when effect.Surface == surface:
                 await RunWindowCommand(browser.UndoMove);
+                break;
+            case { ID: "newWindow" } effect when effect.Surface == surface:
+                openWindow?.Invoke();
+                break;
+            case { ID: "pinTab" or "unpinTab" or "keepTab" or "unkeepTab" } effect when effect.Surface == surface:
+                await SetTabPlacementAsync(effect.Surface.TabID, effect.ID);
+                break;
+            case { ID: "newFolder" } effect when effect.Surface == surface:
+                await EditFolderAsync();
+                break;
+            case { ID: "newFolderWithTab" } effect when effect.Surface == surface:
+                await EditFolderAsync(tabID: effect.Surface.TabID);
+                break;
+            case { ID: "moveToFolder" or "removeFromFolder" } effect when effect.Surface == surface:
+                ShowMoveToFolder(effect.Surface.TabID, remove: effect.ID == "removeFromFolder");
+                break;
+            case { ID: "newFolderInside" } effect when effect.Surface == surface:
+                ShowFolderChoices(folder => EditFolderAsync(parentID: folder.ID));
+                break;
+            case { ID: "renameFolder" } effect when effect.Surface == surface:
+                ShowFolderChoices(folder => EditFolderAsync(existing: folder));
+                break;
+            case { ID: "removeFolder" } effect when effect.Surface == surface:
+                ShowFolderChoices(folder => RunWindowCommand(() => browser.RemoveFolder(folder.ID)));
                 break;
         }
         if (update.Navigations.Length != 0)

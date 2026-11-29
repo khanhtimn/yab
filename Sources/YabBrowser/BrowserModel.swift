@@ -48,6 +48,7 @@ package struct BrowserTab: Encodable {
     package let title: String?
     package let placement: BrowserTabPlacement
     package let privacy: BrowserTabPrivacy
+    package let canPlace: Bool
     package let mirrorID: UUID?
     package let folderID: UUID?
     package let pin: String?
@@ -110,9 +111,10 @@ package struct BrowserModel {
 
         var id: UUID { surface.tabID }
         var addressToCarry: String? { requestedURL ?? loadingURL ?? url }
+        var canPlace: Bool { privacy == .regular && url.map(SavedBrowserTab.writes) == true }
         var snapshot: BrowserTab {
             BrowserTab(surface: surface, url: url, title: title, placement: details.placement, privacy: privacy,
-                       mirrorID: details.mirrorID, folderID: details.folderID, pin: details.pin, name: details.name,
+                       canPlace: canPlace, mirrorID: details.mirrorID, folderID: details.folderID, pin: details.pin, name: details.name,
                        customMark: details.customMark, home: details.home, homeTitle: details.homeTitle)
         }
         var navigation: BrowserNavigation? { addressToCarry.map { BrowserNavigation(surface: surface, url: $0) } }
@@ -482,7 +484,8 @@ package struct BrowserModel {
             return update(accepted: false)
         }
         if let command = current.command {
-            let effect = BrowserCommandEffect(id: command.id, surface: surface, isFullScreen: command.isOn.map { !$0 })
+            let effect = BrowserCommandEffect(id: command.id, surface: surface,
+                                              isFullScreen: command.id == .fullScreen ? command.isOn.map { !$0 } : nil)
             return update(commandEffect: effect)
         }
         return navigate(to: current.url)
@@ -525,12 +528,29 @@ package struct BrowserModel {
 
     private var availableTabCommands: Set<BrowserCommandID> {
         let row = projectedRow(at: active)
-        var commands: Set<BrowserCommandID> = [.newTab, .newSpace]
+        var commands: Set<BrowserCommandID> = [.newTab, .newSpace, .newFolder]
+        if !row.folders.isEmpty { commands.formUnion([.newFolderInside, .renameFolder, .removeFolder]) }
         if rows.count > 1 { commands.insert(.deleteSpace) }
         if lastMove != nil { commands.insert(.undoMove) }
-        if let selected = row.selectedTabID {
-            if rows.count > 1 { commands.insert(.moveToSpace) }
-            if row.split(containing: selected) != nil {
+        if let tab = row.selectedTab {
+            let selected = tab.id
+            let split = row.split(containing: selected)
+            let moving = Set(split?.tabIDs ?? [selected])
+            if rows.count > 1, !row.tabs.contains(where: { moving.contains($0.id) && $0.details.placement == .sharedPin }) {
+                commands.insert(.moveToSpace)
+            }
+            if tab.details.placement.isPinned {
+                commands.insert(.unpinTab)
+            } else {
+                if tab.details.placement == .kept { commands.insert(.unkeepTab) }
+                if tab.details.folderID != nil { commands.insert(.removeFromFolder) }
+                if tab.canPlace {
+                    commands.formUnion([.pinTab, .newFolderWithTab])
+                    if tab.details.placement != .kept { commands.insert(.keepTab) }
+                    if !row.folders.isEmpty { commands.insert(.moveToFolder) }
+                }
+            }
+            if split != nil {
                 commands.insert(.closeSplit)
             } else if row.tabs.contains(where: { $0.id != selected && row.split(containing: $0.id) == nil }) {
                 commands.insert(.splitWith)
@@ -580,10 +600,15 @@ package struct BrowserModel {
 }
 
 extension BrowserModel {
-    package mutating func createFolder(name: String, parentID: UUID? = nil) -> BrowserUpdate {
+    package mutating func createFolder(name: String, parentID: UUID? = nil, tabID: UUID? = nil) -> BrowserUpdate {
         let folder = BrowserFolder(name: name.trimmingCharacters(in: .whitespacesAndNewlines), parentID: parentID)
         guard !folder.name.isEmpty, rows[active].includesFolder(parentID) else { return update(accepted: false) }
         rows[active].folders.append(folder)
+        if let tabID {
+            let placed = setTabPlacement(tabID, placement: .kept, folderID: folder.id)
+            if !placed.accepted { rows[active].folders.removeLast() }
+            return placed.accepted ? placed : update(accepted: false)
+        }
         return update()
     }
 
@@ -631,6 +656,10 @@ extension BrowserModel {
         rows[active].orderPlacements()
         if previous.placement == .sharedPin && placement != .sharedPin { forgetSharedPin(id, keepingActive: true) }
         return update()
+    }
+
+    package mutating func pinTab(_ id: UUID) -> BrowserUpdate {
+        setTabPlacement(id, placement: showsPins(in: active) ? .sharedPin : .pin)
     }
 
     package mutating func reorderTab(_ id: UUID, before nextID: UUID) -> BrowserUpdate {
@@ -782,6 +811,7 @@ extension BrowserModel {
     func newWindow(_ id: UUID, searchTemplate: String?) -> BrowserModel {
         var browser = BrowserModel(windowID: id, rows: rows.map { Row(id: $0.id, name: $0.name, profileID: $0.profileID) },
                                    searchTemplate: searchTemplate)
+        browser.active = active
         browser.follow(self, previous: nil)
         return browser
     }

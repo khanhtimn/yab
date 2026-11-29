@@ -30,7 +30,13 @@
                     AutomationProperties.Name="Space options" AutomationProperties.AutomationId="SpaceOptions">
                 <Button.Flyout>
                     <MenuFlyout>
-                        <MenuFlyoutItem Text="Delete Space" AutomationProperties.AutomationId="DeleteSpaceMenuItem"
+                        <MenuFlyoutItem x:Name="NewWindowMenuItem" Text="New Window"
+                                        KeyboardAcceleratorTextOverride="Ctrl+N"
+                                        AutomationProperties.AutomationId="NewWindowMenuItem" Click="OnNewWindowClicked"/>
+                        <MenuFlyoutItem Text="New Folder…" AutomationProperties.AutomationId="NewFolderMenuItem"
+                                        Click="OnNewFolderClicked"/>
+                        <MenuFlyoutSeparator/>
+                        <MenuFlyoutItem x:Name="DeleteSpaceMenuItem" Text="Delete Space" AutomationProperties.AutomationId="DeleteSpaceMenuItem"
                                         Click="OnDeleteSpaceClicked"/>
                     </MenuFlyout>
                 </Button.Flyout>
@@ -53,7 +59,7 @@
                  SizeChanged="OnAddressSizeChanged" />
         <Grid x:Name="PagePanel" Grid.Row="3" ColumnSpacing="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="FirstPane" Width="*"/>
                 <ColumnDefinition x:Name="SecondPane" Width="0"/>
             </Grid.ColumnDefinitions>
         </Grid>

@@ -36,25 +36,28 @@ internal sealed class BrowserSessionFixture(string evidence, string origin)
         else
             Require(session.WindowIDs.Count == 1, "The fixture requires a fresh session.");
 
-        var ids = session.WindowIDs.ToList();
-        if (!restore)
-            ids.Add(Guid.NewGuid());
-        var windows = ids.Select(id => new MainWindow(PageEngine.WebView2, Path.Combine(evidence, "profile"),
-            session.ForWindow(id))).ToArray();
-        foreach (var window in windows)
+        var windows = new List<MainWindow>();
+        void OpenWindow(Guid id, Guid? source = null)
+        {
+            var window = new MainWindow(PageEngine.WebView2, Path.Combine(evidence, "profile"), session.ForWindow(id, source),
+                openWindow: () => OpenWindow(Guid.NewGuid(), id));
+            windows.Add(window);
             window.Activate();
+        }
+        foreach (var id in session.WindowIDs)
+            OpenWindow(id);
         _ = RunAsync(session, windows, restore);
-        return windows;
+        return windows.ToArray();
     }
 
-    private async Task RunAsync(BrowserBridge.Session session, MainWindow[] windows, bool restore)
+    private async Task RunAsync(BrowserBridge.Session session, List<MainWindow> windows, bool restore)
     {
         try
         {
             if (restore)
                 await CheckRestoredAsync(windows[0], windows[1]);
             else
-                await WriteAsync(windows[0], windows[1]);
+                await WriteAsync(windows[0], windows);
             await CaptureAsync(windows[0], restore ? "session-restored" : "session-saved");
             File.WriteAllText(Path.Combine(evidence, restore ? "session-pass.txt" : "session-seeded.txt"),
                 restore ? "Restored two live windows, Space rows, folders, mirrors, split order, and empty selection."
@@ -67,28 +70,44 @@ internal sealed class BrowserSessionFixture(string evidence, string origin)
         finally
         {
             session.Dispose();
-            foreach (var window in windows.Reverse())
+            foreach (var window in windows.AsEnumerable().Reverse())
                 window.Close();
         }
     }
 
-    private async Task WriteAsync(MainWindow first, MainWindow second)
+    private async Task WriteAsync(MainWindow first, List<MainWindow> windows)
     {
-        await WaitForAsync(() => first.AddressReady && second.AddressReady, "both native windows");
+        await WaitForAsync(() => first.AddressReady, "the first native window");
         var spaces = first.Snapshot.Rows;
         var pin = await OpenAsync(first, "read");
-        await first.RunFixtureCommand(browser => browser.SetTabPlacement(pin, BrowserTabPlacement.SharedPin));
+        Signal("session-pin", pin.ToString());
+        await WaitForAsync(() => first.Snapshot.Rows[0].Tabs[0].Placement == BrowserTabPlacement.SharedPin,
+            "shared pin through the native tab menu");
         var kept = await OpenAsync(first, "partner", newTab: true);
-        await first.RunFixtureCommand(browser => browser.CreateFolder("Reading"));
+        Signal("session-keep");
+        await WaitForAsync(() => first.Snapshot.Rows[0].Tabs.Any(tab =>
+            tab.Surface.TabID == kept && tab.Placement == BrowserTabPlacement.Kept), "Keep Tab through Address");
+        Signal("session-folder");
+        await WaitForAsync(() => first.Snapshot.Rows[0].Folders.Any(folder => folder.Name == "Reading"),
+            "new folder through Address");
         var folder = first.Snapshot.Rows[0].Folders.Single().ID;
-        await first.RunFixtureCommand(browser => browser.CreateFolder("Later", folder));
+        Signal("session-nested", folder.ToString());
+        await WaitForAsync(() => first.Snapshot.Rows[0].Folders.Any(item => item.ParentID == folder),
+            "nested folder through its context menu");
         var inner = first.Snapshot.Rows[0].Folders.Single(item => item.ParentID == folder).ID;
-        await first.RunFixtureCommand(browser => browser.SetFolderOpen(inner, false));
-        await first.RunFixtureCommand(browser => browser.SetTabPlacement(kept, BrowserTabPlacement.Kept, inner));
+        Signal("session-move-folder");
+        await WaitForAsync(() => first.Snapshot.Rows[0].Tabs.Any(tab => tab.Surface.TabID == kept && tab.FolderID == inner),
+            "move to a nested folder through Address");
+        Signal("session-collapse", inner.ToString());
+        await WaitForAsync(() => first.Snapshot.Rows[0].Folders.Any(item => item.ID == inner && !item.Open),
+            "collapse the native folder button");
+
+        Signal("session-new-window");
+        await WaitForAsync(() => windows.Count == 2 && windows[1].AddressReady, "the window created with Ctrl+N");
+        var second = windows[1];
         var otherPin = second.Snapshot.Rows[0].Tabs.Single(tab => tab.MirrorID == pin);
         var otherKept = second.Snapshot.Rows[0].Tabs.Single(tab => tab.MirrorID == kept);
         Require(otherPin.Surface.TabID != pin && otherKept.Surface.TabID != kept, "Each window needs its own pages.");
-
         await second.RunFixtureCommand(browser => browser.SelectTab(otherKept.Surface.TabID));
         await OpenAsync(second, "linked");
         await second.RunFixtureCommand(browser => browser.NewTab());
@@ -122,6 +141,10 @@ internal sealed class BrowserSessionFixture(string evidence, string origin)
             && work.SelectedTabID == expected.SecondPane, "Split or selected pane changed.");
         await CheckPageAsync(first, work.Tabs[2].Surface, "Replacement page");
         await CheckPageAsync(first, work.Tabs[3].Surface, "Separate website profile");
+        var leftWidth = JsonSerializer.Deserialize<int>(await first.PageFor(work.Tabs[2].Surface)!.ReadFixtureAsync("innerWidth"));
+        var rightWidth = JsonSerializer.Deserialize<int>(await first.PageFor(work.Tabs[3].Surface)!.ReadFixtureAsync("innerWidth"));
+        Require(leftWidth > 0 && rightWidth > 0 && Math.Abs((double)leftWidth / (leftWidth + rightWidth) - 0.4) < 0.03,
+            "The restored engine panes must use the saved width ratio.");
         Require(rows.Single(row => row.ID == expected.SharedSpace).Tabs.Single().Surface == work.Tabs[0].Surface
             && rows.Single(row => row.ID == expected.SeparateSpace).Tabs.Length == 0, "Shared pin crossed its website profile.");
 
@@ -162,9 +185,18 @@ internal sealed class BrowserSessionFixture(string evidence, string origin)
     private async Task CaptureAsync(MainWindow window, string stage)
     {
         window.Activate();
-        File.WriteAllText(Path.Combine(evidence, stage + ".ready"), WindowNative.GetWindowHandle(window).ToString());
+        var points = new List<string> { WindowNative.GetWindowHandle(window).ToString() };
+        foreach (var surface in window.Snapshot.VisibleSurfaces)
+        {
+            var (x, y) = await BrowserFixture.PagePointAsync(window.PageFor(surface)!, "#paint");
+            points.Add($"{x},{y}");
+        }
+        Signal(stage, string.Join(Environment.NewLine, points));
         await WaitForAsync(() => File.Exists(Path.Combine(evidence, stage + ".continue")), stage + " screenshot");
     }
+
+    private void Signal(string stage, string value = "ready") =>
+        File.WriteAllText(Path.Combine(evidence, stage + ".ready"), value);
 
     private static async Task WaitForAsync(Func<bool> condition, string description)
     {

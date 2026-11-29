@@ -4,11 +4,13 @@ package struct BrowserCapabilities: Codable {
     package let canReload: Bool
     package let canFullScreen: Bool
     package let isFullScreen: Bool
+    package let canOpenWindow: Bool?
 
-    package init(canReload: Bool = false, canFullScreen: Bool = false, isFullScreen: Bool = false) {
+    package init(canReload: Bool = false, canFullScreen: Bool = false, isFullScreen: Bool = false, canOpenWindow: Bool = false) {
         self.canReload = canReload
         self.canFullScreen = canFullScreen
         self.isFullScreen = isFullScreen
+        self.canOpenWindow = canOpenWindow
     }
 }
 
@@ -43,6 +45,8 @@ package struct BrowserOffer: Codable, Equatable {
 package enum BrowserCommandID: String, Codable, CaseIterable {
     case reload, fullScreen
     case newTab, newSpace, deleteSpace, moveToSpace, splitWith, closeSplit, undoMove
+    case newWindow, pinTab, unpinTab, keepTab, unkeepTab
+    case newFolder, newFolderWithTab, moveToFolder, removeFromFolder, newFolderInside, renameFolder, removeFolder
 }
 
 package struct BrowserCommandOffer: Codable, Equatable {
@@ -69,10 +73,18 @@ extension BrowserCommandID {
             guard capabilities.canFullScreen else { return nil }
             return offer(matching: text, label: capabilities.isFullScreen ? "Exit Full Screen" : "Enter Full Screen",
                          aliases: ["full screen"], shortcut: "F11", isOn: capabilities.isFullScreen)
+        case .newWindow:
+            guard capabilities.canOpenWindow == true else { return nil }
+            return offer(matching: text, label: "New Window", aliases: ["open window"], shortcut: "Ctrl+N")
         default:
             guard tabCommands.contains(self) else { return nil }
             let (label, aliases, shortcut) = tabCommand
-            return offer(matching: text, label: label, aliases: aliases, shortcut: shortcut)
+            let isOn: Bool? = switch self {
+            case .pinTab, .keepTab: false
+            case .unpinTab, .unkeepTab: true
+            default: nil
+            }
+            return offer(matching: text, label: label, aliases: aliases, shortcut: shortcut, isOn: isOn)
         }
     }
 
@@ -85,7 +97,18 @@ extension BrowserCommandID {
         case .splitWith: ("Split with", ["split tab"], "")
         case .closeSplit: ("Close Split", ["unsplit"], "")
         case .undoMove: ("Undo Move", ["undo tab move"], "")
-        case .reload, .fullScreen: preconditionFailure("Page commands have their own presentation.")
+        case .pinTab: ("Pin Tab", ["pin page"], "")
+        case .unpinTab: ("Unpin Tab", ["unpin page"], "")
+        case .keepTab: ("Keep Tab", ["keep page"], "")
+        case .unkeepTab: ("Don’t Keep Tab", ["don't keep tab", "unkeep tab"], "")
+        case .newFolder: ("New Folder", ["create folder"], "")
+        case .newFolderWithTab: ("New Folder with Tab", ["group tab"], "")
+        case .moveToFolder: ("Move to Folder", ["move tab to folder"], "")
+        case .removeFromFolder: ("Remove from Folder", ["take tab out of folder"], "")
+        case .newFolderInside: ("New Folder Inside", ["nested folder"], "")
+        case .renameFolder: ("Rename Folder", ["change folder name"], "")
+        case .removeFolder: ("Remove Folder, Keep Tabs", ["ungroup folder", "remove folder"], "")
+        case .reload, .fullScreen, .newWindow: preconditionFailure("Native commands have their own presentation.")
         }
     }
 

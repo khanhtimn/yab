@@ -3,6 +3,21 @@ import Testing
 import YabBrowser
 
 struct BrowserSessionTests {
+    @Test func aNewWindowUsesItsSourceSpaceAndAClosedWindowIsRemoved() throws {
+        let first = UUID(), second = UUID(), home = UUID(), separate = UUID()
+        var session = try #require(BrowserSession(windowID: first, spaces: [
+            .init(id: home, ownSignIns: false), .init(id: separate, ownSignIns: true)
+        ]))
+        _ = session.perform(in: first) { $0.selectSpace(separate) }
+        let opened = session.openWindow(second, from: first)
+        #expect(opened)
+        #expect(session.update(for: second)?.selection.spaceID == separate)
+        #expect(session.update(for: second)?.snapshot.visibleSurfaces.isEmpty == true)
+        let remaining = session.closeWindow(first)
+        #expect(remaining?.selection.windowID == second)
+        #expect(session.saved.windows.map(\.id) == [second])
+    }
+
     @Test func keptTabsAndSharedPinsMirrorPlacementWithIndependentPagesAndSelections() throws {
         let firstWindow = UUID(), secondWindow = UUID()
         let work = UUID(), reading = UUID(), separate = UUID()

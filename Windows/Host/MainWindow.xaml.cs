@@ -8,6 +8,7 @@ public sealed partial class MainWindow : Window
 {
     private readonly BrowserBridge browser;
     private readonly IPageEngine engine;
+    private readonly Action? openWindow;
     private readonly Dictionary<PageSurface, ILivePage> pages = new();
     private readonly Dictionary<PageSurface, string> pendingNavigations = new();
     private ILivePage? page;
@@ -21,11 +22,14 @@ public sealed partial class MainWindow : Window
                         string? fixtureOrigin = null, string? searchTemplate = null)
         : this(candidate, dataRoot, new BrowserBridge(Guid.NewGuid(), spaces, searchTemplate), fixtureOrigin) { }
 
-    internal MainWindow(PageEngine candidate, string dataRoot, BrowserBridge browser, string? fixtureOrigin = null)
+    internal MainWindow(PageEngine candidate, string dataRoot, BrowserBridge browser, string? fixtureOrigin = null,
+                        Action? openWindow = null)
     {
         InitializeComponent();
         Directory.CreateDirectory(dataRoot);
         this.browser = browser;
+        this.openWindow = openWindow;
+        NewWindowMenuItem.IsEnabled = openWindow is not null;
         engine = candidate switch
         {
             PageEngine.WebView2 => new WebView2Engine(dataRoot),
@@ -130,7 +134,10 @@ public sealed partial class MainWindow : Window
         surface = selection.Surface;
         presented = snapshot;
         page = pages.GetValueOrDefault(selection.Surface);
-        SecondPane.Width = visible.Length == 2 ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        var activeRow = snapshot.Rows.Single(row => row.ID == snapshot.ActiveSpaceID);
+        var split = visible.Length == 2 ? activeRow.Splits.Single(pair => pair.Contains(selection.Surface.TabID)) : null;
+        FirstPane.Width = new GridLength(split?.Share ?? 1, GridUnitType.Star);
+        SecondPane.Width = split is null ? new GridLength(0) : new GridLength(1 - split.Share, GridUnitType.Star);
         foreach (var (key, live) in pages)
         {
             if (!visible.Contains(key))
@@ -147,7 +154,6 @@ public sealed partial class MainWindow : Window
         RenderSpaceAndTabs(snapshot);
         try
         {
-            var activeRow = snapshot.Rows.Single(row => row.ID == snapshot.ActiveSpaceID);
             for (var index = 0; index < visible.Length; index++)
             {
                 if (closed)

@@ -48,7 +48,7 @@ struct SavedBrowserTab: Codable, Equatable {
 
     static func writes(_ address: String) -> Bool {
         guard let url = URL(string: address) else { return false }
-        return url.isFileURL || url.scheme?.hasPrefix("http") == true
+        return url.isFileURL || (["http", "https"].contains(url.scheme?.lowercased()) && url.host()?.isEmpty == false)
     }
 }
 
@@ -122,11 +122,19 @@ package struct BrowserSession {
         windows.first { $0.id == id }?.offers(for: text, on: surface, capabilities: capabilities)
     }
 
-    package mutating func openWindow(_ id: UUID) -> Bool {
-        guard !windows.contains(where: { $0.id == id }) else { return false }
-        windows.append(windows[0].newWindow(id, searchTemplate: searchTemplate))
+    package mutating func openWindow(_ id: UUID, from sourceID: UUID? = nil) -> Bool {
+        guard !windows.contains(where: { $0.id == id }),
+              let source = sourceID.map({ source in windows.first { $0.id == source } }) ?? windows.first else { return false }
+        windows.append(source.newWindow(id, searchTemplate: searchTemplate))
         save()
         return true
+    }
+
+    package mutating func closeWindow(_ id: UUID) -> BrowserUpdate? {
+        guard windows.count > 1, let index = windows.firstIndex(where: { $0.id == id }) else { return nil }
+        windows.remove(at: index)
+        save()
+        return windows[0].currentUpdate
     }
 
     package mutating func perform(in id: UUID, _ command: (inout BrowserModel) -> BrowserUpdate?) -> BrowserUpdate? {

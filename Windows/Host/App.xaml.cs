@@ -6,6 +6,7 @@ public partial class App : Application
 {
     private readonly List<MainWindow> windows = [];
     private BrowserBridge.Session? session;
+    private string? websiteDataRoot;
 
     public App() => InitializeComponent();
 
@@ -24,22 +25,31 @@ public partial class App : Application
         }
 #endif
         var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yab Dev");
+        websiteDataRoot = Path.Combine(root, "WebView2");
         session = BrowserBridge.Session.Open(Path.Combine(root, "windows-session.json"),
             searchTemplate: Environment.GetEnvironmentVariable("YAB_WINDOWS_SEARCH_TEMPLATE"));
         foreach (var id in session.WindowIDs)
+            OpenWindow(id);
+    }
+
+    private void OpenWindow(Guid id, Guid? sourceWindowID = null)
+    {
+        if (session is not { } current || websiteDataRoot is not { } root)
+            return;
+        var window = new MainWindow(PageEngine.WebView2, root, current.ForWindow(id, sourceWindowID),
+            openWindow: () => OpenWindow(Guid.NewGuid(), id));
+        windows.Add(window);
+        window.Closed += (_, _) =>
         {
-            var window = new MainWindow(PageEngine.WebView2, Path.Combine(root, "WebView2"), session.ForWindow(id));
-            windows.Add(window);
-            window.Closed += (_, _) =>
+            windows.Remove(window);
+            if (windows.Count == 0)
             {
-                windows.Remove(window);
-                if (windows.Count == 0)
-                {
-                    session?.Dispose();
-                    session = null;
-                }
-            };
-            window.Activate();
-        }
+                current.Dispose();
+                session = null;
+            }
+            else
+                current.CloseWindow(id);
+        };
+        window.Activate();
     }
 }

@@ -9,6 +9,7 @@ public sealed partial class MainWindow
 {
     private bool updatingSpacePicker;
     private Guid? displayedRowID;
+    private RowItem[] displayedItems = [];
 
     private BrowserRow? ActiveRow =>
         presented?.Rows.FirstOrDefault(row => row.ID == presented.ActiveSpaceID);
@@ -39,7 +40,8 @@ public sealed partial class MainWindow
         AddressBox.IsEnabled = enabled;
         SpacePicker.IsEnabled = enabled;
         NewSpaceButton.IsEnabled = enabled;
-        SpaceOptions.IsEnabled = enabled && presented?.Rows.Length > 1;
+        SpaceOptions.IsEnabled = enabled;
+        DeleteSpaceMenuItem.IsEnabled = enabled && presented?.Rows.Length > 1;
         NewTabButton.IsEnabled = enabled;
         UndoMoveButton.IsEnabled = enabled && presented?.CanUndoMove == true;
         foreach (var button in TabRow.Children.OfType<ToggleButton>())
@@ -62,41 +64,66 @@ public sealed partial class MainWindow
         updatingSpacePicker = false;
 
         var row = snapshot.Rows.Single(item => item.ID == snapshot.ActiveSpaceID);
-        if (displayedRowID != row.ID ||
-            !TabRow.Children.OfType<ToggleButton>().Select(button => (Guid)button.Tag)
-                   .SequenceEqual(row.Tabs.Select(tab => tab.Surface.TabID)))
+        var items = RowItems(row).ToArray();
+        if (displayedRowID != row.ID || !displayedItems.SequenceEqual(items))
         {
             displayedRowID = row.ID;
+            displayedItems = items;
             TabRow.Children.Clear();
-            foreach (var tab in row.Tabs)
-                TabRow.Children.Add(MakeTabButton(tab.Surface.TabID));
+            int? lastSection = null;
+            foreach (var item in items)
+            {
+                if (lastSection is int section && section != item.Section)
+                    TabRow.Children.Add(new Border
+                    {
+                        Width = 1, Margin = new Thickness(2, 5, 2, 5),
+                        Background = AddressBox.BorderBrush,
+                    });
+                lastSection = item.Section;
+                var button = item.IsFolder ? MakeFolderButton(item.ID) : MakeTabButton(item.ID);
+                button.Margin = new Thickness(item.Depth == 0 ? 0 : 6, 0, 0, 0);
+                TabRow.Children.Add(button);
+            }
         }
-        for (var index = 0; index < row.Tabs.Length; index++)
+        var selectedTab = row.Tabs.FirstOrDefault(tab => tab.Surface.TabID == row.SelectedTabID);
+        foreach (var (item, button) in items.Zip(TabRow.Children.OfType<ToggleButton>()))
         {
-            var tab = row.Tabs[index];
-            var button = (ToggleButton)TabRow.Children[index];
-            var label = TabLabel(tab);
+            string label;
+            if (item.IsFolder)
+            {
+                var folder = row.Folders.Single(folder => folder.ID == item.ID);
+                label = (folder.Open ? "▾ " : "▸ ") + folder.Name;
+                AutomationProperties.SetName(button, folder.Name);
+                button.IsChecked = !folder.Open && FolderContains(row, folder.ID, selectedTab?.FolderID);
+            }
+            else
+            {
+                var tab = row.Tabs.Single(tab => tab.Surface.TabID == item.ID);
+                var title = TabLabel(tab);
+                label = IsPinned(tab) ? $"📌 {title}" : title;
+                AutomationProperties.SetName(button, title);
+                button.IsChecked = item.ID == row.SelectedTabID;
+            }
             if (!Equals(button.Content, label))
                 button.Content = label;
-            button.IsChecked = tab.Surface.TabID == row.SelectedTabID;
             button.IsEnabled = SpacePicker.IsEnabled;
         }
         UndoMoveButton.IsEnabled = SpacePicker.IsEnabled && snapshot.CanUndoMove;
     }
 
     private static string TabLabel(BrowserTab tab) =>
-        !string.IsNullOrWhiteSpace(tab.Title) ? tab.Title : tab.Url ?? "New Tab";
+        tab.Name ?? (!string.IsNullOrWhiteSpace(tab.Title) ? tab.Title : tab.Url ?? "New Tab");
 
     private ToggleButton MakeTabButton(Guid tabID)
     {
         var button = new ToggleButton { Tag = tabID, MaxWidth = 190 };
         AutomationProperties.SetAutomationId(button, $"Tab-{tabID:D}");
         button.Click += async (_, _) => await RunWindowCommand(() => browser.SelectTab(tabID));
-        button.ContextFlyout = MakeTabMenu(tabID);
+        button.ContextFlyout = MakeTabMenu(tabID, placement: true);
         return button;
     }
 
-    private MenuFlyout MakeTabMenu(Guid tabID, bool moves = true, bool splits = true)
+    private MenuFlyout MakeTabMenu(Guid tabID, bool moves = true, bool splits = true, bool placement = false)
     {
         var menu = new MenuFlyout();
         menu.Opening += (_, _) =>
@@ -104,6 +131,9 @@ public sealed partial class MainWindow
             menu.Items.Clear();
             if (ActiveRow is not { } row || presented is not { } snapshot)
                 return;
+            if (placement && row.Tabs.FirstOrDefault(tab => tab.Surface.TabID == tabID) is { } tab &&
+                AddPlacementItems(menu, row, tab) && (moves || splits))
+                menu.Items.Add(new MenuFlyoutSeparator());
             var move = new MenuFlyoutSubItem { Text = "Move to Space" };
             AutomationProperties.SetAutomationId(move, "MoveToSpaceMenu");
             foreach (var target in snapshot.Rows.Where(space => space.ID != row.ID))
@@ -116,7 +146,9 @@ public sealed partial class MainWindow
                 item.Click += async (_, _) => await RunWindowCommand(() => browser.MoveTab(tabID, target.ID));
                 move.Items.Add(item);
             }
-            if (moves && move.Items.Count > 0)
+            var split = row.Splits.FirstOrDefault(split => split.Contains(tabID));
+            if (moves && move.Items.Count > 0 && !row.Tabs.Any(item => item.Placement == BrowserTabPlacement.SharedPin &&
+                (item.Surface.TabID == tabID || split?.Contains(item.Surface.TabID) == true)))
                 menu.Items.Add(move);
 
             if (!splits)
@@ -130,11 +162,11 @@ public sealed partial class MainWindow
             else
             {
                 var splitWith = new MenuFlyoutSubItem { Text = "Split with" };
-                foreach (var tab in row.Tabs.Where(tab => tab.Surface.TabID != tabID &&
-                                                   !row.Splits.Any(split => split.Contains(tab.Surface.TabID))))
+                foreach (var candidate in row.Tabs.Where(tab => tab.Surface.TabID != tabID &&
+                                                             !row.Splits.Any(split => split.Contains(tab.Surface.TabID))))
                 {
-                    var item = new MenuFlyoutItem { Text = TabLabel(tab) };
-                    item.Click += async (_, _) => await RunWindowCommand(() => browser.SplitTabs(tabID, tab.Surface.TabID));
+                    var item = new MenuFlyoutItem { Text = TabLabel(candidate) };
+                    item.Click += async (_, _) => await RunWindowCommand(() => browser.SplitTabs(tabID, candidate.Surface.TabID));
                     splitWith.Items.Add(item);
                 }
                 if (splitWith.Items.Count > 0)
@@ -146,8 +178,7 @@ public sealed partial class MainWindow
 
     private void ShowTabMenu(Guid id, bool moves)
     {
-        if (TabRow.Children.OfType<ToggleButton>().FirstOrDefault(button => Equals(button.Tag, id)) is { } target)
-            MakeTabMenu(id, moves: moves, splits: !moves).ShowAt(target);
+        MakeTabMenu(id, moves: moves, splits: !moves).ShowAt(TabAnchor(id));
     }
 
     private async void OnSpaceSelected(object sender, SelectionChangedEventArgs args)

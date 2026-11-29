@@ -38,9 +38,13 @@ The Space fixture passed with both WebView2 composition and stock CEF on Windows
 
 The Windows development host stores its versioned session in `%LOCALAPPDATA%\Yab Dev\windows-session.json`. Swift decides which pages, folders, and selections survive. The host writes revisions in order and atomically replaces the file. It quarantines corrupt files and preserves files written by a different format version. The Mac session format and sync format are independent.
 
+Use a tab's menu to pin it, keep it, or move it into a folder. The tab row puts pins and kept tabs before the ordinary tabs. A folder button expands or collapses its contents. Its context menu can create a nested folder, rename the folder, or remove it while preserving its tabs. The Space menu and Ctrl+N open a new window. Address offers include the same actions.
+
+Spaces using the default website profile share pins within each window. Kept tabs and Space-specific pins appear across windows with independent pages and selection. Closing a window while another stays open removes the closed window from the next launch.
+
     powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Session
 
-The session fixture starts two native windows with a fresh profile and restarts the process with the same session file. It checks tab IDs and order, shared pins and independent kept pages, nested folders, a live split, and a window whose selection is empty after relaunch.
+The session fixture uses the tab and folder menus, Address commands, and Ctrl+N with a fresh profile. It restarts the process with the same session file and checks tab IDs and order, shared pins, independent kept pages, nested folders, the rendered split proportions, and an empty selection after relaunch.
 
 ## Compare the two engines
 

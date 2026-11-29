@@ -3,6 +3,30 @@ import Testing
 import YabBrowser
 
 struct BrowserOffersTests {
+    @Test func sessionCommandsRespectPlacementAndRankAheadOfMatchingHistory() throws {
+        var browser = try #require(BrowserModel(spaces: [.init(id: WebsiteProfileMembership.defaultID, ownSignIns: false)]))
+        let surface = browser.selection.surface
+        let url = "https://example.net/pin-help"
+        #expect(browser.observe(.init(kind: .started, surface: surface, navigationID: 1)).accepted)
+        #expect(browser.observe(.init(kind: .completed, surface: surface, navigationID: 1,
+                                     url: url, title: "Pin Tab help")).accepted)
+        let field = try #require(browser.offers(for: "pin tab", on: surface, capabilities: .init()).field)
+        #expect(field.offers.map(\.kind) == [.command, .history, .search])
+        let offer = try #require(field.offers.first)
+        #expect(offer.command?.isOn == false)
+        let activation = browser.activateOffer(offer, from: field.context, text: "pin tab", on: surface, capabilities: .init())
+        #expect(activation.commandEffect?.id == .pinTab)
+        #expect(activation.commandEffect?.isFullScreen == nil)
+
+        _ = browser.pinTab(surface.tabID)
+        #expect(!browser.activateOffer(offer, from: field.context, text: "pin tab", on: surface, capabilities: .init()).accepted)
+        let unpin = browser.offers(for: "unpin page", on: surface, capabilities: .init()).field?.offers.first
+        #expect(unpin?.command?.id == .unpinTab && unpin?.command?.isOn == true)
+        let window = browser.offers(for: "open window", on: surface, capabilities: .init(canOpenWindow: true)).field?.offers.first
+        #expect(window?.command?.id == .newWindow && window?.command?.shortcut == "Ctrl+N")
+        #expect(browser.offers(for: "open window", on: surface, capabilities: .init()).field?.offers.first?.kind == .search)
+    }
+
     @Test func exactAvailableAliasLeadsHistoryAndSelectedProviderSearch() throws {
         var browser = try #require(BrowserModel(spaces: [
             .init(id: WebsiteProfileMembership.defaultID, ownSignIns: false),

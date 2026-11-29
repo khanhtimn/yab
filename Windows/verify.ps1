@@ -79,6 +79,10 @@ public static class FixtureDesktop {
     }
 
     public static IntPtr Click(IntPtr window, int x, int y, bool restorePointer) {
+        return Click(window, x, y, restorePointer, false);
+    }
+
+    public static IntPtr Click(IntPtr window, int x, int y, bool restorePointer, bool contextMenu) {
         const uint NoMoveOrSizeOrActivate = 0x0013;
         if (!SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, NoMoveOrSizeOrActivate))
             throw new InvalidOperationException("Could not raise the fixture window.");
@@ -90,8 +94,8 @@ public static class FixtureDesktop {
         if (!SetCursorPos(x, y))
             throw new InvalidOperationException("Could not reach the address field.");
         try {
-            mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
-            mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+            mouse_event(contextMenu ? 0x0008u : 0x0002u, 0, 0, 0, UIntPtr.Zero);
+            mouse_event(contextMenu ? 0x0010u : 0x0004u, 0, 0, 0, UIntPtr.Zero);
         } finally {
             if (restorePointer)
                 SetCursorPos(cursor.X, cursor.Y);
@@ -284,6 +288,51 @@ function Verify-SpaceMoves {
     Submit-FixtureAddress "127.0.0.1:$port/profile.html?mode=read"
 }
 
+function Open-FixtureContext($Element) {
+    $bounds = $Element.Current.BoundingRectangle
+    [void][FixtureDesktop]::Click($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),
+        [int]($bounds.Top + $bounds.Height / 2), $true, $true)
+}
+
+function Read-SessionStage([string]$Stage) {
+    Wait-For $Stage {
+        if (Test-Path "$evidence/$Stage.ready") { (Get-Content "$evidence/$Stage.ready" -Raw).Trim() }
+    }
+}
+
+function Name-FixtureFolder([string]$Name) {
+    $nameField = Find-VisibleControl 'FolderName'
+    $nameField.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($Name)
+    Invoke-NativeControl (Find-VisibleControl 'Create' -ByName -Type 'Button')
+}
+
+function Invoke-SessionControls {
+    $pin = Read-SessionStage 'session-pin'
+    $browser.Refresh()
+    $window = [Windows.Automation.AutomationElement]::FromHandle($browser.MainWindowHandle)
+    $field = Find-VisibleControl 'Address'
+    $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    Open-FixtureContext (Find-VisibleControl "Tab-$pin")
+    Invoke-NativeControl (Find-VisibleControl 'Pin Tab' -ByName -Type 'MenuItem')
+    $null = Read-SessionStage 'session-keep'
+    Submit-FixtureAddress 'keep tab'
+    $null = Read-SessionStage 'session-folder'
+    Submit-FixtureAddress 'new folder'
+    Name-FixtureFolder 'Reading'
+    $folder = Read-SessionStage 'session-nested'
+    Open-FixtureContext (Find-VisibleControl "Folder-$folder")
+    Invoke-NativeControl (Find-VisibleControl ("New Folder Inside" + [char]0x2026) -ByName -Type 'MenuItem')
+    Name-FixtureFolder 'Later'
+    $null = Read-SessionStage 'session-move-folder'
+    Submit-FixtureAddress 'move to folder'
+    Invoke-NativeControl (Find-VisibleControl 'Reading / Later' -ByName -Type 'MenuItem')
+    $nested = Read-SessionStage 'session-collapse'
+    Invoke-NativeControl (Find-VisibleControl "Folder-$nested")
+    $null = Read-SessionStage 'session-new-window'
+    Focus-Address
+    Send-FixtureKeys '^n'
+}
+
 $evidence = (New-Item -ItemType Directory -Path (Join-Path $build ("verify-$Engine-" + [Guid]::NewGuid().ToString('N')))).FullName
 Write-Output "Windows evidence $evidence"
 $python = $env:YAB_PYTHON
@@ -308,10 +357,18 @@ try {
     if ($Session) {
         foreach ($stage in 'session-saved', 'session-restored') {
             $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
-            $handle = Wait-For $stage {
+            if ($stage -eq 'session-saved') { Invoke-SessionControls }
+            $frame = Wait-For $stage {
                 if (Test-Path "$evidence/$stage.ready") {
-                    $readyHandle = Get-Content -Raw "$evidence/$stage.ready"
-                    if ($readyHandle) { [IntPtr]([long]$readyHandle) }
+                    $lines = @(Get-Content "$evidence/$stage.ready")
+                    if ($lines.Length -eq 3) { ,$lines }
+                }
+            }
+            $handle = [IntPtr]([long]$frame[0])
+            foreach ($location in $frame[1..2]) {
+                $x, $y = $location.Split(',')
+                $null = Wait-For "$stage pane paint at $location" {
+                    [FixtureDesktop]::IsPagePainted($handle, [int]$x, [int]$y)
                 }
             }
             Save-Window $handle $stage
