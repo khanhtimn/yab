@@ -1,26 +1,55 @@
-param([switch]$SkipBuild)
+param(
+    [switch]$SkipBuild,
+    [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2'
+)
 
 $ErrorActionPreference = 'Stop'
 $build = Join-Path $PSScriptRoot '../.build/windows'
-if (!$SkipBuild) { & "$PSScriptRoot/build.ps1" -Fixture }
+if (!$SkipBuild) { & "$PSScriptRoot/build.ps1" -Fixture -Engine $Engine }
 $app = Join-Path $build 'fixture-host/YabWindows.exe'
 if (!(Test-Path $app)) { throw 'The native Windows fixture host is missing. Run build.ps1 -Fixture.' }
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Drawing, System.Windows.Forms
-Add-Type @'
+Add-Type -ReferencedAssemblies System.Drawing @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
 public static class FixtureDesktop {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [StructLayout(LayoutKind.Sequential)] struct Point { public int X; public int Y; }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Rect rect, int size);
-    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point point);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32.dll")] static extern bool GetCursorPos(out Point point);
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr window, ref Point point);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, out Rect rect);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetWindowLongPtrW(IntPtr window, int index);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern int GetClassNameW(IntPtr window, StringBuilder name, int length);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr window, ChildCallback callback, IntPtr data);
+    delegate bool ChildCallback(IntPtr window, IntPtr data);
+
+    public static string DescribeWindows(IntPtr window) {
+        var result = new StringBuilder();
+        ChildCallback describe = (child, data) => {
+            var name = new StringBuilder(256);
+            GetClassNameW(child, name, name.Capacity);
+            Rect rect;
+            GetWindowRect(child, out rect);
+            result.AppendFormat("{0} {1} visible={2} rect=({3},{4},{5},{6}) style={7:x8} ex={8:x8}\r\n",
+                child, name, IsWindowVisible(child), rect.Left, rect.Top, rect.Right, rect.Bottom,
+                GetWindowLongPtrW(child, -16).ToInt64(), GetWindowLongPtrW(child, -20).ToInt64());
+            return true;
+        };
+        describe(window, IntPtr.Zero);
+        EnumChildWindows(window, describe, IntPtr.Zero);
+        return result.ToString();
+    }
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
 
     public static Rect Frame(IntPtr window) {
@@ -33,16 +62,13 @@ public static class FixtureDesktop {
     }
 
     // Raise only the fixture, then let an ordinary click activate it.
-    public static void ClickAddress(IntPtr window, int x, int y) {
+    public static IntPtr Click(IntPtr window, int x, int y) {
         const uint NoMoveOrSizeOrActivate = 0x0013;
         if (!SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, NoMoveOrSizeOrActivate))
             throw new InvalidOperationException("Could not raise the fixture window.");
-        uint fixture;
-        uint target;
-        GetWindowThreadProcessId(window, out fixture);
-        GetWindowThreadProcessId(WindowFromPoint(new Point { X = x, Y = y }), out target);
-        if (target != fixture)
-            throw new InvalidOperationException("The address field is not visible on the interactive desktop.");
+        IntPtr target = WindowFromPoint(new Point { X = x, Y = y });
+        if (GetAncestor(target, 3) != window)
+            throw new InvalidOperationException(string.Format("The fixture input at ({0}, {1}) is covered by window {2}.", x, y, target));
         Point cursor;
         GetCursorPos(out cursor);
         if (!SetCursorPos(x, y))
@@ -52,6 +78,35 @@ public static class FixtureDesktop {
             mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
         } finally {
             SetCursorPos(cursor.X, cursor.Y);
+        }
+        return target;
+    }
+
+    static Point PagePoint(IntPtr window, int x, int y) {
+        Point point = new Point { X = x, Y = y };
+        if (!ClientToScreen(window, ref point))
+            throw new InvalidOperationException("Could not locate the fixture page.");
+        return point;
+    }
+
+    public static IntPtr ClickPage(IntPtr window, int x, int y) {
+        Point point = PagePoint(window, x, y);
+        return Click(window, point.X, point.Y);
+    }
+
+    public static bool OwnsForeground(IntPtr window) {
+        return GetAncestor(GetForegroundWindow(), 3) == window;
+    }
+
+    public static bool IsPagePainted(IntPtr window, int x, int y) {
+        Point point = PagePoint(window, x, y);
+        if (GetAncestor(WindowFromPoint(point), 3) != window)
+            return false;
+        using (var sample = new System.Drawing.Bitmap(1, 1))
+        using (var graphics = System.Drawing.Graphics.FromImage(sample)) {
+            graphics.CopyFromScreen(point.X, point.Y, 0, 0, sample.Size);
+            var pixel = sample.GetPixel(0, 0);
+            return pixel.R < 50 && pixel.G > 150 && pixel.B > 70 && pixel.B < 130;
         }
     }
 }
@@ -86,7 +141,21 @@ function Save-Window($Window, $Name) {
     }
 }
 
-$evidence = (New-Item -ItemType Directory -Path (Join-Path $build ('verify-' + [Guid]::NewGuid().ToString('N')))).FullName
+function Click-Page($Stage) {
+    $null = Wait-For $Stage { Test-Path "$evidence/$Stage.ready" }
+    $point = Get-Content "$evidence/$Stage.ready"
+    $targetWindow = [FixtureDesktop]::ClickPage($browser.MainWindowHandle, [int]$point[0], [int]$point[1])
+    "$Stage hit HWND $targetWindow" | Add-Content "$evidence/windows.txt"
+}
+
+function Send-FixtureKeys([string]$Keys) {
+    if (![FixtureDesktop]::OwnsForeground($browser.MainWindowHandle)) {
+        throw 'The fixture no longer owns keyboard input.'
+    }
+    [Windows.Forms.SendKeys]::SendWait($Keys)
+}
+
+$evidence = (New-Item -ItemType Directory -Path (Join-Path $build ("verify-$Engine-" + [Guid]::NewGuid().ToString('N')))).FullName
 Write-Output "Windows evidence $evidence"
 $python = $env:YAB_PYTHON
 if (!$python) { $python = Join-Path $env:LOCALAPPDATA 'Programs/Swift/Python-3.10.1/usr/bin/python.exe' }
@@ -98,6 +167,7 @@ try {
     $port = Wait-For 'loopback server' { if (Test-Path "$evidence/port.txt") { Get-Content "$evidence/port.txt" } }
     $env:YAB_WINDOWS_FIXTURE = $evidence
     $env:YAB_WINDOWS_FIXTURE_ORIGIN = "http://127.0.0.1:$port"
+    $env:YAB_WINDOWS_ENGINE = $Engine
     $appDir = Split-Path $app -Parent
     $runtime = (Get-Content "$appDir/swift-runtime.txt" -Raw).Trim()
     $env:DOTNET_ROOT = (Get-Content "$appDir/dotnet-root.txt" -Raw).Trim()
@@ -117,16 +187,21 @@ try {
         if ($element -and $element.Current.IsEnabled) { $element }
     }
     $bounds = $field.Current.BoundingRectangle
-    [FixtureDesktop]::ClickAddress($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),
+    [void][FixtureDesktop]::Click($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),
         [int]($bounds.Top + $bounds.Height / 2))
     $null = Wait-For 'fixture keyboard focus' { [FixtureDesktop]::GetForegroundWindow() -eq $browser.MainWindowHandle }
     $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     $typed = "127.0.0.1:$port/profile.html?mode=write"
     $value.SetValue($typed)
-    [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Send-FixtureKeys '{ENTER}'
 
     $null = Wait-For 'typed fixture navigation and website state' { Test-Path "$evidence/work.ready" }
     if ($value.Current.Value -ne "http://$typed") { throw 'The Address field did not show the committed URL.' }
+    [FixtureDesktop]::DescribeWindows($browser.MainWindowHandle) | Set-Content "$evidence/windows.txt"
+    $point = Get-Content "$evidence/paint.ready"
+    $null = Wait-For 'visible fixture pixels' {
+        [FixtureDesktop]::IsPagePainted($browser.MainWindowHandle, [int]$point[0], [int]$point[1])
+    }
     Save-Window $browser.MainWindowHandle 'typed-navigation'
     New-Item -ItemType File "$evidence/work.continue" | Out-Null
 
@@ -137,8 +212,33 @@ try {
     $null = Wait-For 'retired navigation rejection' { Test-Path "$evidence/replacement.ready" }
     Save-Window $browser.MainWindowHandle 'replacement'
     New-Item -ItemType File "$evidence/replacement.continue" | Out-Null
-    $null = Wait-For 'isolated profile' { Test-Path "$evidence/pass.txt" }
-    Get-Content "$evidence/pass.txt"
+    Click-Page 'link'
+    Click-Page 'focus'
+    $null = Wait-For 'page window foreground' { [FixtureDesktop]::OwnsForeground($browser.MainWindowHandle) }
+    Send-FixtureKeys 'x'
+    $null = Wait-For 'typing in the original web input' { Test-Path "$evidence/page-focus.ready" }
+    Save-Window $browser.MainWindowHandle 'page-focus'
+    Send-FixtureKeys '^l'
+    $null = Wait-For 'Ctrl+L result' {
+        (Test-Path "$evidence/address-focus.ready") -or (Test-Path "$evidence/click-address.ready")
+    }
+    if (Test-Path "$evidence/click-address.ready") {
+        [void][FixtureDesktop]::Click($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),
+            [int]($bounds.Top + $bounds.Height / 2))
+    }
+    $null = Wait-For 'Address has keyboard focus' { $field.Current.HasKeyboardFocus }
+    Save-Window $browser.MainWindowHandle 'address-focus'
+    Send-FixtureKeys '{ESC}'
+    $null = Wait-For 'original webpage input to regain focus' { Test-Path "$evidence/page-return.ready" }
+    Send-FixtureKeys 'y'
+    $null = Wait-For 'focus comparison' { Test-Path "$evidence/result.txt" }
+    if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(8000)) {
+        throw 'The fixture host did not close cleanly.'
+    }
+    $shutdownFailure = "$evidence/profile/shutdown-failure.txt"
+    if (Test-Path $shutdownFailure) { throw (Get-Content -Raw $shutdownFailure) }
+    if ($browser.ExitCode -ne 0) { throw "The fixture host exited with code $($browser.ExitCode)." }
+    Get-Content "$evidence/result.txt"
 } finally {
     if ($browser -and !$browser.HasExited) {
         [void]$browser.CloseMainWindow()

@@ -17,7 +17,7 @@ public partial class App : Application
             return;
         }
 #endif
-        window = new MainWindow(Path.Combine(
+        window = new MainWindow(PageEngine.WebView2, Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yab Dev", "WebView2"));
         window.Activate();
     }

@@ -2,10 +2,14 @@ param(
     [switch]$Test,
     [switch]$Fixture,
     [switch]$Run,
+    [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2',
     [string]$SwiftVersion = '6.4.3'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Engine -eq 'cef' -and !$Fixture) {
+    throw 'Use Windows/verify.ps1 -Engine cef to run the loopback-only CEF trial.'
+}
 $repo = (Resolve-Path "$PSScriptRoot/..").Path
 $build = Join-Path $repo '.build/windows'
 New-Item -ItemType Directory -Force $build | Out-Null
@@ -57,6 +61,9 @@ if ($LASTEXITCODE -ne 0) { throw "WinUI build failed ($LASTEXITCODE)." }
 Copy-Item -LiteralPath $bridge -Destination $appDir -Force
 Set-Content -LiteralPath "$appDir/swift-runtime.txt" -Value $runtime -Encoding UTF8
 Set-Content -LiteralPath "$appDir/dotnet-root.txt" -Value (Split-Path -Parent $dotnet) -Encoding UTF8
+if ($Engine -eq 'cef') {
+    & "$PSScriptRoot/Cef/build.ps1" -BuildRoot $build -AppDir $appDir
+}
 Write-Output "Windows host $appDir"
 if ($Run) {
     $env:DOTNET_ROOT = Split-Path -Parent $dotnet

@@ -1,0 +1,239 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace YabWindows;
+
+internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint window, DispatcherQueue dispatcher, string? fixtureOrigin) : IPageEngine
+{
+    private bool initialized;
+
+    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress)
+    {
+        if (!Uri.TryCreate(fixtureOrigin, UriKind.Absolute, out var origin) ||
+            origin.Scheme != "http" || origin.Host != "127.0.0.1" || origin.UserInfo.Length != 0)
+            throw new InvalidOperationException("The CEF development host requires a trusted loopback HTTP fixture origin.");
+
+        if (!initialized)
+        {
+            var subprocess = Path.Combine(AppContext.BaseDirectory, "YabCefProcess.exe");
+            if (!File.Exists(subprocess))
+                throw new InvalidOperationException("Run the CEF trial with Windows/verify.ps1 -Engine cef.");
+            if (CefNative.Initialize(dataRoot, subprocess) == 0)
+                throw new InvalidOperationException($"CEF initialization failed. See {Path.Combine(dataRoot, "cef.log")}.");
+            initialized = true;
+        }
+
+        var path = Path.Combine(dataRoot, $"profile-{selection.ProfileID:N}");
+        return new CefPage(appWindow, window, path, origin.GetLeftPart(UriPartial.Authority), dispatcher, selection, observe, focusAddress);
+    }
+
+    public async Task ShutdownAsync()
+    {
+        if (!initialized)
+            return;
+        var deadline = Environment.TickCount64 + 5000;
+        int pending;
+        while ((pending = CefNative.PendingPages()) > 0 && Environment.TickCount64 < deadline)
+            await Task.Delay(10);
+        if (pending == 0)
+            CefNative.Shutdown();
+        else
+        {
+            File.WriteAllText(Path.Combine(dataRoot, "shutdown-failure.txt"), pending < 0
+                ? "CEF could not schedule page shutdown."
+                : $"CEF shutdown timed out with {pending} page slots still open.");
+            Environment.ExitCode = 1;
+        }
+        initialized = false;
+    }
+}
+
+internal sealed class CefPage(
+    AppWindow appWindow, nint window, string profile, string origin, DispatcherQueue dispatcher, BrowserSelection selection,
+    Action<PageObservation> observe, Action focusAddress) : ILivePage
+{
+    private static readonly ConcurrentDictionary<ulong, CefPage> Pages = new();
+    private static ulong nextID;
+    private readonly ulong id = ++nextID;
+    private readonly DispatcherQueue ui = dispatcher;
+    private readonly Grid view = new();
+    private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private XamlRoot? xamlRoot;
+    private nint handle;
+    private bool disposed;
+#if YAB_FIXTURE
+    private int nextScript;
+    private readonly Dictionary<int, TaskCompletionSource<string>> scripts = new();
+    public string FixtureProfile { get; private set; } = "";
+    public string FixtureRuntime { get; private set; } = "";
+#endif
+
+    public FrameworkElement View => view;
+
+    public unsafe Task InitializeAsync()
+    {
+        Directory.CreateDirectory(profile);
+        Pages.TryAdd(id, this);
+        handle = CefNative.Create(id, window, profile, origin, &OnNativeEvent);
+        if (handle == 0)
+            throw new InvalidOperationException("CEF could not create a Chrome-style browser.");
+        xamlRoot = view.XamlRoot ?? throw new InvalidOperationException("Attach the CEF page before initializing it.");
+        xamlRoot.Changed += OnRootChanged;
+        view.SizeChanged += OnSizeChanged;
+        appWindow.Changed += OnWindowChanged;
+        Resize();
+        return ready.Task;
+    }
+
+    private void OnSizeChanged(object sender, SizeChangedEventArgs args) => Resize();
+    private void OnRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => Resize();
+    private void OnWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (args.DidPositionChange || args.DidSizeChange || args.DidVisibilityChange || args.DidPresenterChange)
+            Resize();
+    }
+
+    private void Resize()
+    {
+        if (handle == 0 || xamlRoot is null)
+            return;
+        var point = view.TransformToVisual(null).TransformPoint(new(0, 0));
+        var scale = xamlRoot.RasterizationScale;
+        CefNative.Resize(handle, (int)Math.Round(point.X * scale), (int)Math.Round(point.Y * scale),
+                         (int)Math.Round(view.ActualWidth * scale), (int)Math.Round(view.ActualHeight * scale));
+    }
+
+    [UnmanagedCallersOnly]
+    private static void OnNativeEvent(ulong pageID, CefNative.Event kind, ulong value, nint first, nint second)
+    {
+        if (!Pages.TryGetValue(pageID, out var page))
+            return;
+        var text = Marshal.PtrToStringUni(first);
+        var detail = Marshal.PtrToStringUni(second);
+        // Leave the engine's callback stack before applying effects to WinUI or Swift.
+        page.ui.TryEnqueue(() => page.Receive(kind, value, text, detail));
+    }
+
+    private void Receive(CefNative.Event kind, ulong value, string? text, string? detail)
+    {
+        if (disposed)
+            return;
+        switch (kind)
+        {
+            case CefNative.Event.Ready:
+#if YAB_FIXTURE
+                FixtureProfile = detail!;
+                FixtureRuntime = $"CEF {text}; windowed Chrome-style child HWND in a page slot owned by the WinUI HWND; sandbox disabled, GPU disabled";
+#endif
+                ready.TrySetResult();
+                break;
+            case CefNative.Event.Failed:
+                ready.TrySetException(new InvalidOperationException(text));
+                break;
+            case CefNative.Event.Closed:
+                ready.TrySetException(new InvalidOperationException("The CEF browser closed during initialization."));
+                break;
+            case CefNative.Event.Started:
+                observe(new("started", selection.Surface, value));
+                break;
+            case CefNative.Event.Completed:
+                observe(new("completed", selection.Surface, value, string.IsNullOrEmpty(text) ? null : text, detail));
+                break;
+            case CefNative.Event.FocusAddress:
+                focusAddress();
+                break;
+#if YAB_FIXTURE
+            case CefNative.Event.Script:
+            case CefNative.Event.ScriptFailed:
+                if (scripts.Remove((int)value, out var script))
+                {
+                    if (kind == CefNative.Event.Script)
+                        script.SetResult(text!);
+                    else
+                        script.SetException(new InvalidOperationException(text));
+                }
+                break;
+#endif
+        }
+    }
+
+    public void Navigate(string url)
+    {
+        if (handle != 0)
+            CefNative.Navigate(handle, url);
+    }
+
+    public void RestoreFocus()
+    {
+        if (handle != 0)
+            CefNative.Focus(handle);
+    }
+
+#if YAB_FIXTURE
+    public Task<string> ReadFixtureAsync(string script)
+    {
+        var id = ++nextScript;
+        var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scripts.Add(id, result);
+        if (CefNative.Evaluate(handle, id, script) == 0)
+        {
+            scripts.Remove(id);
+            throw new InvalidOperationException("CEF refused the fixture's DevTools evaluation.");
+        }
+        return result.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+#endif
+
+    public void Dispose()
+    {
+        if (disposed)
+            return;
+        disposed = true;
+        Pages.TryRemove(id, out _);
+        ready.TrySetCanceled();
+        if (xamlRoot is not null)
+            xamlRoot.Changed -= OnRootChanged;
+        view.SizeChanged -= OnSizeChanged;
+        appWindow.Changed -= OnWindowChanged;
+#if YAB_FIXTURE
+        foreach (var script in scripts.Values)
+            script.TrySetCanceled();
+        scripts.Clear();
+#endif
+        if (handle != 0)
+            CefNative.Close(handle);
+        handle = 0;
+    }
+}
+
+internal static partial class CefNative
+{
+    private const string Library = "YabCef";
+    internal enum Event { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed }
+
+    [LibraryImport(Library, EntryPoint = "yab_cef_initialize", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int Initialize(string dataRoot, string processPath);
+    [LibraryImport(Library, EntryPoint = "yab_cef_pending_pages")]
+    internal static partial int PendingPages();
+    [LibraryImport(Library, EntryPoint = "yab_cef_shutdown")]
+    internal static partial void Shutdown();
+    [LibraryImport(Library, EntryPoint = "yab_cef_create", StringMarshalling = StringMarshalling.Utf16)]
+    internal static unsafe partial nint Create(ulong id, nint window, string profile, string origin,
+        delegate* unmanaged<ulong, Event, ulong, nint, nint, void> callback);
+    [LibraryImport(Library, EntryPoint = "yab_cef_close")]
+    internal static partial void Close(nint page);
+    [LibraryImport(Library, EntryPoint = "yab_cef_resize")]
+    internal static partial void Resize(nint page, int x, int y, int width, int height);
+    [LibraryImport(Library, EntryPoint = "yab_cef_navigate", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial void Navigate(nint page, string url);
+    [LibraryImport(Library, EntryPoint = "yab_cef_focus")]
+    internal static partial void Focus(nint page);
+#if YAB_FIXTURE
+    [LibraryImport(Library, EntryPoint = "yab_cef_evaluate", StringMarshalling = StringMarshalling.Utf16)]
+    internal static partial int Evaluate(nint page, int id, string script);
+#endif
+}

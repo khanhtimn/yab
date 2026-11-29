@@ -1,0 +1,305 @@
+#include "include/base/cef_bind.h"
+#include "include/base/cef_callback.h"
+#include "include/cef_app.h"
+#include "include/cef_client.h"
+#include "include/cef_parser.h"
+#include "include/cef_request_context.h"
+#include "include/cef_version_info.h"
+#include "include/wrapper/cef_closure_task.h"
+
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
+
+namespace {
+enum class Event : int { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed };
+using Callback = void (*)(uint64_t page, Event event, uint64_t id, const wchar_t* text, const wchar_t* title);
+std::atomic<int> openPages = 0;
+std::atomic<bool> pageShutdownFailed = false;
+
+// This development host has no sandbox broker. Only the verifier's loopback HTTP origin
+// is allowed to supply documents or resources to its page.
+CefString Origin(const CefString& url) {
+    CefURLParts parts;
+    return CefParseURL(url, parts) ? CefString(&parts.origin) : CefString{};
+}
+
+class FixtureApp final : public CefApp {
+public:
+    void OnBeforeCommandLineProcessing(const CefString& processType, CefRefPtr<CefCommandLine> commandLine) override {
+        if (processType.empty()) {
+            commandLine->AppendSwitch("disable-background-networking");
+            commandLine->AppendSwitch("disable-gpu");
+            commandLine->AppendSwitch("no-first-run");
+        }
+    }
+
+private:
+    IMPLEMENT_REFCOUNTING(FixtureApp);
+};
+
+class Page final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler,
+                   public CefKeyboardHandler, public CefRequestHandler, public CefResourceRequestHandler,
+                   public CefDevToolsMessageObserver {
+public:
+    Page(uint64_t page, HWND parent, const wchar_t* origin, Callback callback)
+        : page_(page), parent_(parent), origin_(Origin(origin)), callback_(callback) {}
+
+    void Create(std::wstring profile) {
+        slot_ = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", nullptr,
+            WS_POPUP | WS_CLIPCHILDREN, 0, 0, 1, 1, parent_, nullptr,
+            GetModuleHandleW(nullptr), nullptr);
+        if (!slot_) {
+            --openPages;
+            Emit(Event::Failed, 0, L"Could not create the Win32 CEF page slot.");
+            return;
+        }
+        CefWindowInfo window;
+        window.SetAsChild(slot_, {0, 0, 1, 1});
+        window.runtime_style = CEF_RUNTIME_STYLE_CHROME;
+        CefRequestContextSettings settings;
+        CefString(&settings.cache_path) = profile;
+        auto context = CefRequestContext::CreateContext(settings, nullptr);
+        if (!context || !CefBrowserHost::CreateBrowser(window, this, L"about:blank", {}, nullptr, context)) {
+            DestroyWindow(slot_);
+            slot_ = nullptr;
+            --openPages;
+            Emit(Event::Failed, 0, L"CEF could not create a Chrome-style browser.");
+        }
+    }
+
+    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+    CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+    CefRefPtr<CefKeyboardHandler> GetKeyboardHandler() override { return this; }
+    CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+
+    bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+                        bool, bool) override {
+        auto url = request->GetURL();
+        return url != L"about:blank" && Origin(url) != origin_;
+    }
+
+    CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+        CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>, bool, bool,
+        const CefString&, bool&) override {
+        return this;
+    }
+
+    cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
+                                            CefRefPtr<CefRequest> request, CefRefPtr<CefCallback>) override {
+        return Origin(request->GetURL()) == origin_ ? RV_CONTINUE : RV_CANCEL;
+    }
+
+    bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&, const CefString&,
+                       CefLifeSpanHandler::WindowOpenDisposition, bool, const CefPopupFeatures&, CefWindowInfo&,
+                       CefRefPtr<CefClient>&, CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
+        return true;
+    }
+
+    void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
+        browser_ = browser;
+        auto host = browser->GetHost();
+        auto child = host->GetWindowHandle();
+        if (host->GetRuntimeStyle() != CEF_RUNTIME_STYLE_CHROME ||
+            host->IsWindowRenderingDisabled() || !child || GetParent(child) != slot_ ||
+            GetWindow(slot_, GW_OWNER) != parent_ ||
+            !(GetWindowLongPtrW(child, GWL_STYLE) & WS_CHILD)) {
+            Emit(Event::Failed, 0, L"CEF did not create a windowed Chrome-style child of the Yab window.");
+            Close();
+            return;
+        }
+        if (closing_) {
+            host->CloseBrowser(true);
+            return;
+        }
+        Resize(bounds_);
+        devTools_ = host->AddDevToolsMessageObserver(this);
+        Emit(Event::Ready, 0, cef_version_full(), host->GetRequestContext()->GetCachePath());
+    }
+
+    void OnBeforeClose(CefRefPtr<CefBrowser>) override {
+        devTools_ = nullptr;
+        browser_ = nullptr;
+        // Native destruction of the browser widget finishes after this callback.
+        if (!CefPostTask(TID_UI, base::BindOnce(&Page::DestroySlot, CefRefPtr<Page>(this))))
+            pageShutdownFailed = true;
+    }
+
+    void DestroySlot() {
+        DestroyWindow(slot_);
+        slot_ = nullptr;
+        --openPages;
+        Emit(Event::Closed);
+    }
+
+    void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
+        if (!frame->IsMain() || frame->GetURL() == L"about:blank")
+            return;
+        frame_ = frame->GetIdentifier();
+        url_ = frame->GetURL();
+        ++navigation_;
+        Emit(Event::Started, navigation_);
+    }
+
+    void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int status) override {
+        if (!Matches(frame, frame->GetURL()))
+            return;
+        auto entry = browser->GetHost()->GetVisibleNavigationEntry();
+        if (status >= 400 || !entry || entry->GetURL() != url_)
+            Emit(Event::Completed, navigation_);
+        else
+            Emit(Event::Completed, navigation_, url_, entry->GetTitle());
+        url_.clear();
+    }
+
+    void OnLoadError(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, ErrorCode,
+                     const CefString&, const CefString& failedUrl) override {
+        if (Matches(frame, failedUrl)) {
+            Emit(Event::Completed, navigation_);
+            url_.clear();
+        }
+    }
+
+    bool OnPreKeyEvent(CefRefPtr<CefBrowser>, const CefKeyEvent& event, CefEventHandle, bool*) override {
+        if (event.type != KEYEVENT_RAWKEYDOWN || event.windows_key_code != 'L' ||
+            (event.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_SHIFT_DOWN | EVENTFLAG_ALT_DOWN)) !=
+                EVENTFLAG_CONTROL_DOWN)
+            return false;
+        if (!(event.modifiers & EVENTFLAG_IS_REPEAT))
+            Emit(Event::FocusAddress);
+        return true;
+    }
+
+    void OnDevToolsMethodResult(CefRefPtr<CefBrowser>, int id, bool success,
+                                const void* result, size_t size) override {
+        auto value = CefParseJSON(result, size, JSON_PARSER_RFC);
+        auto reply = value ? value->GetDictionary() : nullptr;
+        auto remote = reply ? reply->GetDictionary("result") : nullptr;
+        auto returned = remote ? remote->GetValue("value") : nullptr;
+        if (success && returned)
+            Emit(Event::Script, id, CefWriteJSON(returned, JSON_WRITER_DEFAULT));
+        else
+            Emit(Event::ScriptFailed, id, L"CEF could not evaluate the fixture script.");
+    }
+
+    void Resize(CefRect bounds) {
+        bounds_ = bounds;
+        if (browser_) {
+            if (IsIconic(parent_) || !IsWindowVisible(parent_)) {
+                ShowWindow(slot_, SW_HIDE);
+                return;
+            }
+            POINT position{bounds.x, bounds.y};
+            if (!ClientToScreen(parent_, &position))
+                return;
+            SetWindowPos(slot_, HWND_TOP, position.x, position.y, bounds.width, bounds.height,
+                         SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            SetWindowPos(browser_->GetHost()->GetWindowHandle(), nullptr, 0, 0,
+                         bounds.width, bounds.height, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+    }
+
+    void Navigate(std::wstring url) {
+        if (browser_)
+            browser_->GetMainFrame()->LoadURL(url);
+    }
+
+    void Focus() {
+        if (browser_) {
+            SetForegroundWindow(slot_);
+            browser_->GetHost()->SetFocus(true);
+        }
+    }
+
+    void Close() {
+        closing_ = true;
+        if (browser_) {
+            ShowWindow(slot_, SW_HIDE);
+            browser_->GetHost()->CloseBrowser(true);
+        }
+    }
+
+    void Evaluate(int id, std::wstring script) {
+        if (browser_) {
+            auto params = CefDictionaryValue::Create();
+            params->SetString("expression", script);
+            params->SetBool("returnByValue", true);
+            if (browser_->GetHost()->ExecuteDevToolsMethod(id, "Runtime.evaluate", params) == id)
+                return;
+        }
+        Emit(Event::ScriptFailed, id, L"CEF refused the fixture's DevTools evaluation.");
+    }
+
+private:
+    bool Matches(CefRefPtr<CefFrame> frame, const CefString& url) {
+        return frame->IsMain() && !url_.empty() && url_ == url && frame_ == frame->GetIdentifier();
+    }
+
+    // These UTF-16 buffers are borrowed only for the callback. The managed adapter copies them.
+    void Emit(Event event, uint64_t id = 0, const CefString& text = {}, const CefString& detail = {}) {
+        const auto copiedText = text.ToWString();
+        const auto copiedDetail = detail.ToWString();
+        callback_(page_, event, id, copiedText.c_str(), copiedDetail.c_str());
+    }
+
+    uint64_t page_;
+    HWND parent_;
+    HWND slot_ = nullptr;
+    const CefString origin_;
+    Callback callback_;
+    CefRect bounds_;
+    CefRefPtr<CefBrowser> browser_;
+    CefRefPtr<CefRegistration> devTools_;
+    CefString frame_;
+    CefString url_;
+    uint64_t navigation_ = 0;
+    bool closing_ = false;
+    IMPLEMENT_REFCOUNTING(Page);
+};
+}  // namespace
+
+#define EXPORT extern "C" __declspec(dllexport)
+
+EXPORT int yab_cef_initialize(const wchar_t* dataRoot, const wchar_t* processPath) {
+    CefSettings settings;
+    settings.no_sandbox = true;
+    settings.multi_threaded_message_loop = true;
+    settings.command_line_args_disabled = true;
+    CefString(&settings.root_cache_path) = dataRoot;
+    CefString(&settings.browser_subprocess_path) = processPath;
+    CefString(&settings.log_file) = (std::filesystem::path(dataRoot) / L"cef.log").wstring();
+    return CefInitialize(CefMainArgs(GetModuleHandleW(nullptr)), settings, new FixtureApp, nullptr);
+}
+
+EXPORT int yab_cef_pending_pages() { return pageShutdownFailed ? -1 : openPages.load(); }
+EXPORT void yab_cef_shutdown() { CefShutdown(); }
+
+EXPORT Page* yab_cef_create(uint64_t id, HWND parent, const wchar_t* profile,
+                            const wchar_t* origin, Callback callback) {
+    CefRefPtr<Page> page = new Page(id, parent, origin, callback);
+    ++openPages;
+    if (!CefPostTask(TID_UI, base::BindOnce(&Page::Create, page, std::wstring(profile)))) {
+        --openPages;
+        return nullptr;
+    }
+    page->AddRef();
+    return page.get();
+}
+
+EXPORT void yab_cef_close(Page* page) {
+    if (!CefPostTask(TID_UI, base::BindOnce(&Page::Close, CefRefPtr<Page>(page))))
+        pageShutdownFailed = true;
+    page->Release();
+}
+EXPORT void yab_cef_resize(Page* page, int x, int y, int w, int h) {
+    CefPostTask(TID_UI, base::BindOnce(&Page::Resize, CefRefPtr<Page>(page), CefRect(x, y, w, h)));
+}
+EXPORT void yab_cef_navigate(Page* page, const wchar_t* url) {
+    CefPostTask(TID_UI, base::BindOnce(&Page::Navigate, CefRefPtr<Page>(page), std::wstring(url)));
+}
+EXPORT void yab_cef_focus(Page* page) {
+    CefPostTask(TID_UI, base::BindOnce(&Page::Focus, CefRefPtr<Page>(page)));
+}
+EXPORT int yab_cef_evaluate(Page* page, int id, const wchar_t* script) {
+    return CefPostTask(TID_UI, base::BindOnce(&Page::Evaluate, CefRefPtr<Page>(page), id, std::wstring(script)));
+}

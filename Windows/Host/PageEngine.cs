@@ -6,7 +6,8 @@ namespace YabWindows;
 
 internal interface IPageEngine
 {
-    ILivePage Create(BrowserSelection selection, Action<PageObservation> observe);
+    ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress);
+    Task ShutdownAsync() => Task.CompletedTask;
 }
 
 internal interface ILivePage : IDisposable
@@ -14,13 +15,21 @@ internal interface ILivePage : IDisposable
     FrameworkElement View { get; }
     Task InitializeAsync();
     void Navigate(string url);
+    void RestoreFocus();
+#if YAB_FIXTURE
+    string FixtureProfile { get; }
+    string FixtureRuntime { get; }
+    Task<string> ReadFixtureAsync(string script);
+#endif
 }
+
+internal enum PageEngine { WebView2, Cef }
 
 internal sealed class WebView2Engine(string dataRoot) : IPageEngine
 {
     private Task<CoreWebView2Environment>? environment;
 
-    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe)
+    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress)
     {
         environment ??= CoreWebView2Environment.CreateWithOptionsAsync(null, dataRoot, new()).AsTask();
         return new WebView2Page(environment, selection, observe);
@@ -62,6 +71,16 @@ internal sealed class WebView2Page(
             address.Scheme is "http" or "https" or "file" or "about" or "data")
             view.CoreWebView2.Navigate(url);
     }
+
+    public void RestoreFocus() => view.Focus(FocusState.Programmatic);
+
+#if YAB_FIXTURE
+    public string FixtureProfile => view.CoreWebView2.Profile.ProfileName;
+    public string FixtureRuntime =>
+        $"WebView2 {view.CoreWebView2.Environment.BrowserVersionString}; WinUI WebView2 composition control; " +
+        $"browser pid={view.CoreWebView2.BrowserProcessId}";
+    public async Task<string> ReadFixtureAsync(string script) => await view.CoreWebView2.ExecuteScriptAsync(script);
+#endif
 
     public void Dispose()
     {

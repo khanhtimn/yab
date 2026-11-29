@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.21)
+project(YabCef LANGUAGES CXX)
+
+# The managed development host does not launch through CEF's sandbox bootstrap.
+set(USE_SANDBOX OFF CACHE BOOL "" FORCE)
+file(TO_CMAKE_PATH "${CEF_ROOT}" CEF_ROOT)
+list(APPEND CMAKE_MODULE_PATH "${CEF_ROOT}/cmake")
+find_package(CEF REQUIRED)
+add_subdirectory("${CEF_LIBCEF_DLL_WRAPPER_PATH}" libcef_dll_wrapper)
+ADD_LOGICAL_TARGET(libcef_lib "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
+
+add_library(YabCef SHARED Page.cpp)
+SET_LIBRARY_TARGET_PROPERTIES(YabCef)
+target_link_libraries(YabCef PRIVATE libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS})
+
+add_executable(YabCefProcess WIN32 Subprocess.cpp)
+SET_EXECUTABLE_TARGET_PROPERTIES(YabCefProcess)
+target_link_libraries(YabCefProcess PRIVATE libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS})
+
+install(TARGETS YabCef YabCefProcess RUNTIME DESTINATION .)
+foreach(file IN LISTS CEF_BINARY_FILES CEF_RESOURCE_FILES)
+    if(EXISTS "${CEF_ROOT}/Release/${file}")
+        install(FILES "${CEF_ROOT}/Release/${file}" DESTINATION .)
+    elseif(IS_DIRECTORY "${CEF_ROOT}/Resources/${file}")
+        install(DIRECTORY "${CEF_ROOT}/Resources/${file}" DESTINATION .)
+    else()
+        install(FILES "${CEF_ROOT}/Resources/${file}" DESTINATION .)
+    endif()
+endforeach()
+install(FILES "${CEF_ROOT}/LICENSE.txt" DESTINATION . RENAME CEF-LICENSE.txt)
+install(FILES "${CEF_ROOT}/CREDITS.html" DESTINATION . RENAME CEF-CREDITS.html)

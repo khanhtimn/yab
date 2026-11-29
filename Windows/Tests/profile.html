@@ -6,12 +6,16 @@
 <style>
   :root { color-scheme: light dark; font: 16px system-ui; }
   body { margin: 24px; }
+  #paint { display: inline-block; width: 12px; height: 12px; background: #17ad62; }
 </style>
 <h1></h1>
+<span id="paint" aria-hidden="true"></span>
 <dl>
   <dt>Cookie</dt><dd id="cookie"></dd>
   <dt>Local storage</dt><dd id="storage"></dd>
 </dl>
+<label>Focus fixture <input id="focus-input"></label>
+<p><a id="next-page" href="profile.html?mode=linked">Open linked page</a></p>
 <script>
   const mode = new URLSearchParams(location.search).get("mode");
   document.title = document.querySelector("h1").textContent = {
@@ -19,7 +23,8 @@
     read: "Shared website profile",
     retired: "Retired page",
     current: "Replacement page",
-    separate: "Separate website profile"
+    separate: "Separate website profile",
+    linked: "Linked page"
   }[mode] || "Website profile fixture";
   if (mode === "write") {
     document.cookie = "fixture=fixture-user; Path=/; SameSite=Lax";
@@ -27,5 +32,9 @@
   }
   document.querySelector("#cookie").textContent = document.cookie || "(empty)";
   document.querySelector("#storage").textContent = localStorage.getItem("identity") || "(empty)";
+  let shortcutCount = 0;
+  document.addEventListener("keydown", event => {
+    if (event.ctrlKey && event.key.toLowerCase() === "l") shortcutCount++;
+  });
 </script>
 </html>

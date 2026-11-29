@@ -1,12 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.Web.WebView2.Core;
 
 namespace YabWindows;
 
-internal sealed class BrowserFixture(string evidence, string origin)
+internal sealed class BrowserFixture(string evidence, string origin, PageEngine candidate)
 {
     private readonly Guid workID = Guid.NewGuid();
     private readonly Guid sharedID = Guid.NewGuid();
@@ -21,12 +19,19 @@ internal sealed class BrowserFixture(string evidence, string origin)
         var origin = Environment.GetEnvironmentVariable("YAB_WINDOWS_FIXTURE_ORIGIN");
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme != "http" || uri.Host != "127.0.0.1")
             throw new InvalidOperationException("The Windows fixture requires a local HTTP server.");
-        var fixture = new BrowserFixture(evidence, uri.GetLeftPart(UriPartial.Authority));
-        var window = new MainWindow(Path.Combine(evidence, "profile"), [
+        origin = uri.GetLeftPart(UriPartial.Authority);
+        var candidate = Environment.GetEnvironmentVariable("YAB_WINDOWS_ENGINE") switch
+        {
+            null or "" or "webview2" => PageEngine.WebView2,
+            "cef" => PageEngine.Cef,
+            var engine => throw new InvalidOperationException($"Unknown fixture engine: {engine}."),
+        };
+        var fixture = new BrowserFixture(evidence, origin, candidate);
+        var window = new MainWindow(candidate, Path.Combine(evidence, "profile"), [
             new(fixture.workID, true),
             new(fixture.sharedID, true, fixture.workID),
             new(fixture.separateID, true),
-        ]);
+        ], origin);
         window.Activate();
         _ = fixture.RunAsync(window);
         return window;
@@ -39,9 +44,10 @@ internal sealed class BrowserFixture(string evidence, string origin)
             var work = await WaitForPageAsync(window, "write", "Work website profile");
             Require(work.SpaceID == workID, "The typed navigation should commit in Work.");
             var persisted = new[] { "fixture=fixture-user", "fixture-user" };
-            var workProfile = Core(window).Profile.ProfileName;
+            var workProfile = window.Page!.FixtureProfile;
             await CheckStorageAsync(window, persisted, "Work");
-            WriteRuntimeEvidence(Core(window));
+            WriteRuntimeEvidence(window.Page);
+            await SignalPagePointAsync(window, "#paint", "paint.ready");
             await PauseForScreenshotAsync("work");
 
             await window.SelectSpaceAsync(sharedID);
@@ -49,10 +55,10 @@ internal sealed class BrowserFixture(string evidence, string origin)
             var shared = await WaitForPageAsync(window, "read", "Shared website profile");
             Require(shared.SpaceID == sharedID && shared.Surface.TabID != work.Surface.TabID,
                     "Shared should have its own selected tab.");
-            Require(shared.ProfileID == work.ProfileID && Core(window).Profile.ProfileName == workProfile,
-                    "Work and Shared should use the same WebView2 profile.");
-            await PauseForScreenshotAsync("shared");
+            Require(shared.ProfileID == work.ProfileID && window.Page!.FixtureProfile == workProfile,
+                    "Work and Shared should use the same engine profile.");
             await CheckStorageAsync(window, persisted, "Shared");
+            await PauseForScreenshotAsync("shared");
             Log($"Work tab {work.Surface.TabID}, Shared tab {shared.Surface.TabID}, website profile {shared.ProfileID}.");
 
             var delayed = new TaskCompletionSource<PageObservation>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -67,7 +73,7 @@ internal sealed class BrowserFixture(string evidence, string origin)
             var retired = await delayed.Task.WaitAsync(TimeSpan.FromSeconds(15));
             window.HoldObservation = null;
             Require(retired.Title == "Retired page" && retired.Surface == shared.Surface,
-                    "The delayed observation should carry a real completion from the old WebView2 surface.");
+                    "The delayed observation should carry a real completion from the retired engine surface.");
 
             await window.ReplaceSurfaceAsync();
             window.SubmitAddress(Url("current"));
@@ -86,13 +92,23 @@ internal sealed class BrowserFixture(string evidence, string origin)
             await window.SelectSpaceAsync(separateID);
             window.SubmitAddress(Url("separate"));
             var separate = await WaitForPageAsync(window, "separate", "Separate website profile");
-            Require(separate.ProfileID != work.ProfileID && Core(window).Profile.ProfileName != workProfile,
-                    "Separate should have an independent WebView2 profile.");
+            Require(separate.ProfileID != work.ProfileID && window.Page!.FixtureProfile != workProfile,
+                    "Separate should have an independent engine profile.");
             await CheckStorageAsync(window, ["(empty)", "(empty)"], "Separate");
-
-            var result = "PASS: typed loopback address, shared website state, isolated profile, retired completion rejection, runtime DLLs and exports.";
-            File.WriteAllText(Path.Combine(evidence, "pass.pending"), result);
-            File.Move(Path.Combine(evidence, "pass.pending"), Path.Combine(evidence, "pass.txt"));
+            await SignalPagePointAsync(window, "#next-page", "link.ready");
+            var linked = await WaitForPageAsync(window, "linked", "Linked page");
+            Require(linked.Surface == separate.Surface && linked.ProfileID == separate.ProfileID &&
+                    window.AddressText == linked.Url, "An ordinary page link should update the address in the same surface and profile.");
+            Log($"Real link committed in {linked.SpaceID}, website profile {linked.ProfileID}, URL={linked.Url}.");
+            File.WriteAllText(Path.Combine(evidence, "navigation-pass.txt"),
+                "PASS: typed address and page link, shared website state, isolated profile, retired completion rejection, Swift runtime and ABI.");
+            var shortcutWorked = await CheckFocusAsync(window);
+            Require(shortcutWorked || candidate == PageEngine.WebView2,
+                    "CEF Ctrl+L no longer moved focus from the webpage input to Address.");
+            var focus = shortcutWorked
+                ? "Ctrl+L and Escape passed"
+                : "Ctrl+L reached the page instead of Address; Escape after clicking Address passed";
+            Signal("result.txt", $"{candidate}: navigation, profiles, and stale observation passed. {focus}.");
         }
         catch (Exception error)
         {
@@ -100,36 +116,119 @@ internal sealed class BrowserFixture(string evidence, string origin)
         }
     }
 
+    private async Task<bool> CheckFocusAsync(MainWindow window)
+    {
+        await SignalPagePointAsync(window, "#focus-input", "focus.ready");
+        const string state = """
+            (() => {
+                const input = document.querySelector('#focus-input');
+                return [document.hasFocus() && document.activeElement === input, input.value, shortcutCount];
+            })()
+            """;
+        var before = await ReadFocusAsync(window, state, result =>
+            result[0].GetBoolean() && result[1].GetString() == "x", "real input before Ctrl+L");
+        Log($"Focused original webpage input and typed x: {before}.");
+        Signal("page-focus.ready");
+        var shortcutWorked = true;
+        try
+        {
+            await WaitForAsync(() => window.AddressFocused, "Ctrl+L to focus Address from the original web input", 5);
+            Log("PASS Ctrl+L: native Address field focused.");
+            Signal("address-focus.ready");
+        }
+        catch (TimeoutException)
+        {
+            shortcutWorked = false;
+            var missed = JsonSerializer.Deserialize<JsonElement>(await window.Page!.ReadFixtureAsync(state));
+            Log($"FAIL Ctrl+L: Address was not focused. Page state {missed}.");
+            Require(missed[2].GetInt32() == 1, "The Ctrl+L miss should be observed by the webpage.");
+            Signal("click-address.ready");
+        }
+
+        try
+        {
+            await ReadFocusAsync(window, state, result =>
+                result[0].GetBoolean() && result[1].GetString() == "x", "Escape to return focus to the original web input");
+            Signal("page-return.ready");
+            var after = await ReadFocusAsync(window, state, result =>
+                result[0].GetBoolean() && result[1].GetString() == "xy", "typing after Escape");
+            var entry = shortcutWorked ? "Ctrl+L" : "a separate native Address click";
+            Log($"PASS Escape after {entry}: original webpage input received y: {after}.");
+            if (shortcutWorked)
+                Require(after[2].GetInt32() == 0, "Ctrl+L should be consumed before it reaches the page.");
+        }
+        catch (Exception error)
+        {
+            Log($"FAIL Escape: {error.Message}");
+            throw;
+        }
+        return shortcutWorked;
+    }
+
+    private async Task SignalPagePointAsync(MainWindow window, string selector, string stage)
+    {
+        var page = window.Page!;
+        var offset = page.View.TransformToVisual(null).TransformPoint(new(0, 0));
+        var center = await page.ReadFixtureAsync($$"""
+            (() => {
+                const rect = document.querySelector({{JsonSerializer.Serialize(selector)}}).getBoundingClientRect();
+                return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+            })()
+            """);
+        var point = JsonSerializer.Deserialize<double[]>(center)!;
+        var scale = page.View.XamlRoot.RasterizationScale;
+        Signal(stage, $"{(int)Math.Round((offset.X + point[0]) * scale)}\n{(int)Math.Round((offset.Y + point[1]) * scale)}");
+    }
+
+    private static async Task<JsonElement> ReadFocusAsync(MainWindow window, string script,
+                                                         Func<JsonElement, bool> check, string stage)
+    {
+        var time = Stopwatch.StartNew();
+        JsonElement result = default;
+        while (time.Elapsed < TimeSpan.FromSeconds(8))
+        {
+            result = JsonSerializer.Deserialize<JsonElement>(await window.Page!.ReadFixtureAsync(script));
+            if (check(result))
+                return result;
+            await Task.Delay(50);
+        }
+        throw new TimeoutException($"Timed out waiting for {stage}. Last page state: {result}.");
+    }
+
     private async Task<BrowserSelection> WaitForPageAsync(MainWindow window, string mode, string title)
     {
         await WaitForAsync(() => window.Selection.Url == Url(mode), $"navigation to {mode}");
         var selection = window.Selection;
         Require(selection.Title == title, $"Expected Swift to observe the title {title}, got {selection.Title}.");
-        var heading = await Core(window).ExecuteScriptAsync("document.querySelector('h1').textContent");
+        var heading = await window.Page!.ReadFixtureAsync("document.querySelector('h1').textContent");
         Require(JsonSerializer.Deserialize<string>(heading) == title, $"The live page should render {title}.");
         return selection;
     }
 
     private async Task PauseForScreenshotAsync(string stage)
     {
-        File.WriteAllText(Path.Combine(evidence, stage + ".ready"), "");
+        Signal(stage + ".ready");
         await WaitForAsync(() => File.Exists(Path.Combine(evidence, stage + ".continue")), stage + " screenshot");
     }
 
     private async Task CheckStorageAsync(MainWindow window, string[] expected, string stage)
     {
-        var json = await Core(window).ExecuteScriptAsync("[document.querySelector('#cookie').textContent, " +
-                                                       "document.querySelector('#storage').textContent]");
+        var json = await window.Page!.ReadFixtureAsync("[document.querySelector('#cookie').textContent, " +
+                                                        "document.querySelector('#storage').textContent]");
         var values = JsonSerializer.Deserialize<string[]>(json);
         Require(values is not null && values.SequenceEqual(expected), $"{stage} website state was {json}.");
         Log($"{stage} website state {json}.");
     }
 
-    private void WriteRuntimeEvidence(CoreWebView2 core)
+    private void WriteRuntimeEvidence(ILivePage page)
     {
         using var host = Process.GetCurrentProcess();
-        using var engine = Process.GetProcessById((int)core.BrowserProcessId);
         var modules = host.Modules.Cast<ProcessModule>().ToArray();
+        var cef = modules.SingleOrDefault(module => module.ModuleName.Equals("libcef.dll", StringComparison.OrdinalIgnoreCase));
+        Require(candidate == PageEngine.Cef
+                    ? page.FixtureRuntime.StartsWith("CEF ") && cef is not null
+                    : page.FixtureRuntime.StartsWith("WebView2 ") && cef is null,
+                $"Expected {candidate} with its actual runtime. Got {page.FixtureRuntime}.");
         var bridge = modules.Single(module => module.ModuleName.Equals("YabBrowserBridge.dll", StringComparison.OrdinalIgnoreCase));
         Require(Path.GetDirectoryName(bridge.FileName) == Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory),
                 "The Swift bridge should be loaded from the app directory.");
@@ -140,8 +239,9 @@ internal sealed class BrowserFixture(string evidence, string origin)
                     $"Expected {module} in the running host from {swiftRoot}.");
 
         var lines = new List<string> {
-            $"Windows {Environment.OSVersion.Version} x64 host pid={host.Id}",
-            $"WebView2 {core.Environment.BrowserVersionString} browser pid={engine.Id} {engine.MainModule?.FileName}",
+            $"Windows {Environment.OSVersion.Version} {RuntimeInformation.ProcessArchitecture} host pid={host.Id}",
+            page.FixtureRuntime,
+            $"Work engine profile {page.FixtureProfile}",
             $"C ABI version {BrowserBridge.AbiVersion()}",
         };
         var dll = NativeLibrary.Load(bridge.FileName);
@@ -163,7 +263,12 @@ internal sealed class BrowserFixture(string evidence, string origin)
     }
 
     private void Log(string text) => File.AppendAllText(Path.Combine(evidence, "observations.txt"), text + Environment.NewLine);
-    private static CoreWebView2 Core(MainWindow window) => ((WebView2)window.PageView!).CoreWebView2;
+
+    private void Signal(string name, string contents = "")
+    {
+        File.WriteAllText(Path.Combine(evidence, name + ".pending"), contents);
+        File.Move(Path.Combine(evidence, name + ".pending"), Path.Combine(evidence, name));
+    }
 
     private static void Require(bool met, string message)
     {
@@ -171,12 +276,12 @@ internal sealed class BrowserFixture(string evidence, string origin)
             throw new InvalidOperationException(message);
     }
 
-    private static async Task WaitForAsync(Func<bool> condition, string stage)
+    private static async Task WaitForAsync(Func<bool> condition, string stage, int seconds = 25)
     {
         var time = Stopwatch.StartNew();
         while (!condition())
         {
-            if (time.Elapsed > TimeSpan.FromSeconds(25))
+            if (time.Elapsed > TimeSpan.FromSeconds(seconds))
                 throw new TimeoutException($"Timed out waiting for {stage}.");
             await Task.Delay(50);
         }

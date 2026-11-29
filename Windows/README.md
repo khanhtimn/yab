@@ -1,26 +1,41 @@
 # Yab Dev on Windows
 
-This development shell opens one window with a native address field and a live page. Swift resolves submitted text and owns Space membership, tab identity, and the active surface generation. The WinUI host opens the page in WebView2 using the website profile selected by Swift.
+Yab Dev opens a native WinUI address field and a live page. Swift resolves the submitted text and owns Space membership, tab identity, and the active surface generation. The host applies navigation effects to the selected engine and passes copied page observations back to Swift.
 
 ## Build and run
 
-Use an x64 Windows 11 desktop with Swift 6.4.3 and its matching Windows SDK and runtime, Visual Studio 2022 x64 C++ tools and Windows SDK, .NET 10 SDK, Windows App SDK 2.7 runtime, and the WebView2 Evergreen runtime. The build finds the per-user Swift and .NET installs. Set $YAB_SWIFT_ROOT if Swift is installed in a different directory.
-
-Build and launch from the repository root.
+Use Windows 11 x64, Swift 6.4.3 with its matching SDK and runtime, Visual Studio 2022 x64 C++ tools and Windows SDK, the .NET 10 SDK, Windows App SDK 2.7 runtime, and WebView2 Evergreen. Set the YAB_SWIFT_ROOT environment variable if Swift lives outside its usual per-user install.
 
     powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\build.ps1 -Run
 
-Omit -Run to build only or add -Test to run the shared Swift suites before building. Build output lives in .build/windows/host. The development shell uses the Yab Dev directory under LocalAppData for its website data.
+Omit -Run to build only or add -Test to run the shared Swift suites before building. Build output lives in .build/windows/host. The ordinary development shell uses WebView2 and keeps its website data in the Yab Dev directory under LocalAppData.
 
-## Verify the loopback fixture
+## Compare the two engines
 
-Run on an unlocked Windows desktop.
+Run on an unlocked desktop, one fixture at a time.
 
-    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Engine webview2
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Engine cef
 
-The verifier builds the fixture host, starts a server bound to 127.0.0.1 on a free port, and creates a fresh WebView2 data directory. It uses UI Automation on the running window to enter a fixture address and presses Return. Work writes a cookie and local storage value. A second Space on Work's profile reads both values in its own tab, and an independent profile sees empty state. The fixture holds one real WebView2 completion, replaces that surface, and delivers the old completion after the replacement commits. The Swift reply and the native field must keep the replacement address.
+The CEF build uses CMake 3.21 or newer. Set YAB_CMAKE to the executable path if CMake is outside PATH. The first build downloads the pinned stock CEF x64 minimal distribution and verifies its official checksum. CEF is available in the fixture build with a fresh profile and a loopback-only origin. This trial uses software rendering and has no CEF sandbox bootstrap.
 
-The verifier prints the output directory under .build/windows. It contains screenshots, the loopback request log, profile and navigation observations, and the loaded modules and named C ABI exports queried inside the running host. It uses Swift's bundled Python by default. Set $YAB_PYTHON to use another Python 3 executable. Use -SkipBuild to verify a previously built fixture host.
+Both runs start the same WinUI shell and local HTTP fixture. The verifier types an address, follows an in-page link, checks cookie and local storage across shared and independent website profiles, delivers a retired surface's completion after its replacement, and exercises Ctrl+L and Escape from a real webpage input. The runtime log records the actual version and hosting mode, the Swift libraries, and all five named C ABI exports.
+
+The verifier prints an evidence directory under .build/windows containing screenshots, the loopback request log, runtime details, observations, and the result. A WebView2 Ctrl+L miss is reported in the result after Escape is checked from a separate native Address click. Regressions in CEF's focus round trip and either engine's shared fixture fail the run. Set YAB_PYTHON to use another Python 3 executable. Use -SkipBuild to reuse a fixture host built for the requested engine.
+
+### Trial results
+
+Verified on Windows 11 x64, build 26300. The two engines used the same Swift ABI version 1.
+
+| Fixture | WebView2 158.0.4370.45, WinUI composition | Stock CEF 158.0.6+g23f1736, Chromium 158.0.8127.89 |
+| --- | --- | --- |
+| Typed address, rendered page, and page link | Passed | Passed |
+| Shared cookie and local storage, independent profile isolation | Passed | Passed |
+| Retired surface observation rejected | Passed | Passed |
+| Ctrl+L from a focused web input | The page received the shortcut | The native address field received focus and the page did not receive the shortcut |
+| Escape to the same page input | Passed after clicking the native address field | Passed after Ctrl+L |
+
+CEF's Chrome-style browser has a windowed child HWND inside a borderless slot owned by the WinUI window. This establishes the hosting, navigation, and focus results above. Overlay stacking, accessibility, broader windowing behavior, sandboxed deployment, and the release engine choice are tracked separately. [Focus and overlay](https://github.com/khanhtimn/yab/issues/11) · [Hosting comparison](https://github.com/khanhtimn/yab/issues/18) · [Engine decision](https://github.com/khanhtimn/yab/issues/7)
 
 On Mac, run the normal Yab Dev build and the AddressTests, IDNTests, BrowserModelTests, FieldAddressSearchTests, and SpaceProfileTests suites.
 
@@ -28,4 +43,4 @@ On Mac, run the normal Yab Dev build and the AddressTests, IDNTests, BrowserMode
 
 The C header describes the version and buffer ownership. Create takes UTF-8 JSON with a windowID UUID and optional spaces array. Each Space has an id UUID, ownSignIns flag, and optional signInWith UUID. Omit spaces to use the default Space.
 
-The host serializes apply and read calls on the UI thread. Apply takes a JSON command with an operation of submit, selectSpace, replaceSurface, or observe. Read returns the current selection, an accepted flag, and an optional navigateTo effect. An observation carries the tab ID, surface generation, and engine navigation ID. WebView2 work finishes asynchronously, and callbacks submit copied facts through the same ABI. [C header](Bridge/YabBrowserBridge.h) · [Wire types](Bridge/YabBrowserBridge.swift) · [Browser ownership](../docs/windows-port-boundary.md)
+The host serializes apply and read calls on the UI thread. Apply takes a JSON command with an operation of submit, selectSpace, replaceSurface, or observe. Read returns the current selection, an accepted flag, and an optional navigateTo effect. An observation carries the tab ID, surface generation, and engine navigation ID. The engine adapters copy events into this same contract. [C header](Bridge/YabBrowserBridge.h) · [Wire types](Bridge/YabBrowserBridge.swift) · [Browser ownership](../docs/windows-port-boundary.md)

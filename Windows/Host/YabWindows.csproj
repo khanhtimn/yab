@@ -23,4 +23,7 @@
   <ItemGroup Condition="'$(YabFixture)' == 'true'">
     <Compile Include="../Tests/BrowserFixture.cs" Link="BrowserFixture.cs" />
   </ItemGroup>
+  <ItemGroup Condition="'$(YabFixture)' != 'true'">
+    <Compile Remove="CefEngine.cs" />
+  </ItemGroup>
 </Project>
