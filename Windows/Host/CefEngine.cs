@@ -173,6 +173,12 @@ internal sealed class CefPage(
             CefNative.Focus(handle);
     }
 
+    public void Reload()
+    {
+        if (handle != 0)
+            CefNative.Reload(handle);
+    }
+
 #if YAB_FIXTURE
     public Task<string> ReadFixtureAsync(string script)
     {
@@ -232,6 +238,8 @@ internal static partial class CefNative
     internal static partial void Navigate(nint page, string url);
     [LibraryImport(Library, EntryPoint = "yab_cef_focus")]
     internal static partial void Focus(nint page);
+    [LibraryImport(Library, EntryPoint = "yab_cef_reload")]
+    internal static partial void Reload(nint page);
 #if YAB_FIXTURE
     [LibraryImport(Library, EntryPoint = "yab_cef_evaluate", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int Evaluate(nint page, int id, string script);

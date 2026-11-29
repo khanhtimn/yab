@@ -15,6 +15,7 @@ internal interface ILivePage : IDisposable
     FrameworkElement View { get; }
     Task InitializeAsync();
     void Navigate(string url);
+    void Reload();
     void RestoreFocus();
 #if YAB_FIXTURE
     string FixtureProfile { get; }
@@ -72,6 +73,7 @@ internal sealed class WebView2Page(
             view.CoreWebView2.Navigate(url);
     }
 
+    public void Reload() => view.CoreWebView2?.Reload();
     public void RestoreFocus() => view.Focus(FocusState.Programmatic);
 
 #if YAB_FIXTURE

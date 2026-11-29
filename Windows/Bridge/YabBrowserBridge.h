@@ -14,7 +14,7 @@ yab_browser_model *yab_browser_create_v1(const uint8_t *input, int32_t length);
 void yab_browser_destroy_v1(yab_browser_model *model);
 
 /* Serialize access to each model. Apply returns 0 on success or -1 on invalid input.
- * A stale observation succeeds with accepted:false in the reply.
+ * A stale observation or offer activation succeeds with accepted:false in the reply.
  * Read returns the required size, copying only when output fits, or -1 on error.
  * Read the same reply twice without an intervening apply to size and copy it. */
 int32_t yab_browser_apply_v1(yab_browser_model *model, const uint8_t *input, int32_t length);

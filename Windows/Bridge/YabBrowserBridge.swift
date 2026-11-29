@@ -4,15 +4,20 @@ import YabBrowser
 private struct Configuration: Decodable {
     let windowID: UUID
     let spaces: [WebsiteProfileMembership]?
+    let searchTemplate: String?
 }
 
 private struct Command: Decodable {
-    enum Operation: String, Decodable { case submit, selectSpace, replaceSurface, observe }
+    enum Operation: String, Decodable { case submit, selectSpace, replaceSurface, observe, offers, activateOffer }
 
     let operation: Operation
     let text: String?
     let spaceID: UUID?
     let observation: PageObservation?
+    let surface: PageSurface?
+    let capabilities: BrowserCapabilities?
+    let offerContext: BrowserOfferContext?
+    let offer: BrowserOffer?
 }
 
 // The caller serializes all access, including the two reads needed to copy a reply.
@@ -22,7 +27,7 @@ private final class BrowserHandle {
 
     init?(configuration: Configuration) {
         let spaces = configuration.spaces ?? [.init(id: WebsiteProfileMembership.defaultID, ownSignIns: false)]
-        guard let model = BrowserModel(windowID: configuration.windowID, spaces: spaces),
+        guard let model = BrowserModel(windowID: configuration.windowID, spaces: spaces, searchTemplate: configuration.searchTemplate),
               let reply = try? JSONEncoder().encode(BrowserUpdate(selection: model.selection)) else { return nil }
         self.model = model
         self.reply = reply
@@ -42,6 +47,13 @@ private final class BrowserHandle {
         case .observe:
             guard let event = command.observation else { return false }
             update = model.observe(event)
+        case .offers:
+            guard let text = command.text, let surface = command.surface else { return false }
+            update = model.offers(for: text, on: surface, capabilities: command.capabilities ?? .init())
+        case .activateOffer:
+            guard let text = command.text, let surface = command.surface,
+                  let context = command.offerContext, let offer = command.offer else { return false }
+            update = model.activateOffer(offer, from: context, text: text, on: surface, capabilities: command.capabilities ?? .init())
         }
         guard let encoded = try? JSONEncoder().encode(update) else { return false }
         reply = encoded

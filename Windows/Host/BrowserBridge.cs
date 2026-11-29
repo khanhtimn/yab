@@ -6,8 +6,15 @@ namespace YabWindows;
 internal sealed record SpaceMembership(Guid ID, bool OwnSignIns, Guid? SignInWith = null);
 internal sealed record PageSurface(Guid TabID, ulong Generation);
 internal sealed record BrowserSelection(Guid WindowID, Guid SpaceID, Guid ProfileID, PageSurface Surface, string? Url, string? Title);
-internal sealed record BrowserUpdate(BrowserSelection Selection, string? NavigateTo, bool Accepted);
+internal sealed record BrowserUpdate(BrowserSelection Selection, string? NavigateTo, bool Accepted,
+                                     BrowserFieldOffers? Field = null, BrowserCommandEffect? CommandEffect = null);
 internal sealed record PageObservation(string Kind, PageSurface Surface, ulong NavigationID, string? Url = null, string? Title = null);
+internal sealed record BrowserCapabilities(bool CanReload = false, bool CanFullScreen = false, bool IsFullScreen = false);
+internal sealed record BrowserOfferContext(string Text, PageSurface Surface, ulong? NavigationID, bool IsNavigating);
+internal sealed record BrowserFieldOffers(BrowserOfferContext Context, BrowserOffer[] Offers);
+internal sealed record BrowserOffer(string Kind, string Label, string? Url, BrowserCommandOffer? Command);
+internal sealed record BrowserCommandOffer(string ID, string[] Aliases, string Shortcut, bool ExactMatch, bool? IsOn);
+internal sealed record BrowserCommandEffect(string ID, PageSurface Surface, bool? IsFullScreen);
 
 // This instance belongs to the window's UI thread. A command and its reply are synchronous.
 internal sealed partial class BrowserBridge : IDisposable
@@ -16,11 +23,11 @@ internal sealed partial class BrowserBridge : IDisposable
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     private nint handle;
 
-    internal BrowserBridge(Guid windowID, SpaceMembership[]? spaces)
+    internal BrowserBridge(Guid windowID, SpaceMembership[]? spaces, string? searchTemplate = null)
     {
         if (AbiVersion() != 1)
             throw new InvalidOperationException("Unsupported Yab browser ABI.");
-        var input = JsonSerializer.SerializeToUtf8Bytes(new { windowID, spaces }, Json);
+        var input = JsonSerializer.SerializeToUtf8Bytes(new { windowID, spaces, searchTemplate }, Json);
         handle = Create(input, input.Length);
         if (handle == 0)
             throw new InvalidOperationException("Could not create the Yab browser model.");
@@ -30,6 +37,11 @@ internal sealed partial class BrowserBridge : IDisposable
     internal BrowserUpdate SelectSpace(Guid spaceID) => Apply(new { operation = "selectSpace", spaceID });
     internal BrowserUpdate ReplaceSurface() => Apply(new { operation = "replaceSurface" });
     internal BrowserUpdate Observe(PageObservation observation) => Apply(new { operation = "observe", observation });
+    internal BrowserUpdate Offers(string text, PageSurface surface, BrowserCapabilities capabilities) =>
+        Apply(new { operation = "offers", text, surface, capabilities });
+    internal BrowserUpdate ActivateOffer(string text, PageSurface surface, BrowserCapabilities capabilities,
+                                         BrowserOfferContext offerContext, BrowserOffer offer) =>
+        Apply(new { operation = "activateOffer", text, surface, capabilities, offerContext, offer });
 
     private BrowserUpdate Apply<T>(T command)
     {

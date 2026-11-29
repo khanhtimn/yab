@@ -2,6 +2,7 @@
     x:Class="YabWindows.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:YabWindows"
     Title="Yab Dev">
     <Grid x:Name="Root" Loaded="OnLoaded">
         <Grid.RowDefinitions>
@@ -10,7 +11,35 @@
         </Grid.RowDefinitions>
         <TextBox x:Name="AddressBox" Margin="8" IsEnabled="False"
                  AutomationProperties.Name="Address" AutomationProperties.AutomationId="Address"
-                 KeyDown="OnAddressKeyDown" />
+                 PreviewKeyDown="OnAddressKeyDown" TextChanged="OnAddressTextChanged"
+                 SizeChanged="OnAddressSizeChanged" />
         <Grid x:Name="PagePanel" Grid.Row="1"/>
+        <!-- Keep pointer input in the popup when it overlaps the live page. -->
+        <Popup x:Name="OfferPopup" Canvas.ZIndex="1" ShouldConstrainToRootBounds="False">
+            <Border Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="4">
+                <ListView x:Name="OfferList" MaxWidth="500" MaxHeight="320"
+                          AutomationProperties.Name="Address offers"
+                          AutomationProperties.AutomationId="AddressOffers"
+                          IsTabStop="False" IsItemClickEnabled="True" ItemClick="OnOfferClick">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:FieldRow">
+                            <Grid ColumnSpacing="12" Padding="4,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="1" Text="{x:Bind Annotation}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           VerticalAlignment="Center"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Border>
+        </Popup>
     </Grid>
 </Window>

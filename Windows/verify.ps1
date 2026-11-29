@@ -1,9 +1,11 @@
 param(
     [switch]$SkipBuild,
+    [Alias('Field')][switch]$VerifyField,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($VerifyField -and $Engine -ne 'webview2') { throw 'Run the field fixture with WebView2 to exercise the drive path.' }
 $build = Join-Path $PSScriptRoot '../.build/windows'
 if (!$SkipBuild) { & "$PSScriptRoot/build.ps1" -Fixture -Engine $Engine }
 $app = Join-Path $build 'fixture-host/YabWindows.exe'
@@ -63,6 +65,10 @@ public static class FixtureDesktop {
 
     // Raise only the fixture, then let an ordinary click activate it.
     public static IntPtr Click(IntPtr window, int x, int y) {
+        return Click(window, x, y, true);
+    }
+
+    public static IntPtr Click(IntPtr window, int x, int y, bool restorePointer) {
         const uint NoMoveOrSizeOrActivate = 0x0013;
         if (!SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, NoMoveOrSizeOrActivate))
             throw new InvalidOperationException("Could not raise the fixture window.");
@@ -77,7 +83,8 @@ public static class FixtureDesktop {
             mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
             mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
         } finally {
-            SetCursorPos(cursor.X, cursor.Y);
+            if (restorePointer)
+                SetCursorPos(cursor.X, cursor.Y);
         }
         return target;
     }
@@ -155,6 +162,13 @@ function Send-FixtureKeys([string]$Keys) {
     [Windows.Forms.SendKeys]::SendWait($Keys)
 }
 
+function Focus-Address {
+    $bounds = $field.Current.BoundingRectangle
+    [void][FixtureDesktop]::Click($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),
+        [int]($bounds.Top + $bounds.Height / 2))
+    $null = Wait-For 'Address has keyboard focus' { $field.Current.HasKeyboardFocus }
+}
+
 $evidence = (New-Item -ItemType Directory -Path (Join-Path $build ("verify-$Engine-" + [Guid]::NewGuid().ToString('N')))).FullName
 Write-Output "Windows evidence $evidence"
 $python = $env:YAB_PYTHON
@@ -168,6 +182,7 @@ try {
     $env:YAB_WINDOWS_FIXTURE = $evidence
     $env:YAB_WINDOWS_FIXTURE_ORIGIN = "http://127.0.0.1:$port"
     $env:YAB_WINDOWS_ENGINE = $Engine
+    $env:YAB_WINDOWS_VERIFY_FIELD = if ($VerifyField) { '1' } else { '0' }
     $appDir = Split-Path $app -Parent
     $runtime = (Get-Content "$appDir/swift-runtime.txt" -Raw).Trim()
     $env:DOTNET_ROOT = (Get-Content "$appDir/dotnet-root.txt" -Raw).Trim()
@@ -231,7 +246,57 @@ try {
     Send-FixtureKeys '{ESC}'
     $null = Wait-For 'original webpage input to regain focus' { Test-Path "$evidence/page-return.ready" }
     Send-FixtureKeys 'y'
+    if ($VerifyField) {
+        $null = Wait-For 'field fixture' { Test-Path "$evidence/field.ready" }
+        Focus-Address
+        $value.SetValue('full screen')
+        $null = Wait-For 'visible offer order' { Test-Path "$evidence/field-offers.ready" }
+        Save-Window $browser.MainWindowHandle 'field-offers'
+        New-Item -ItemType File "$evidence/field-offers.continue" | Out-Null
+        Send-FixtureKeys '{DOWN}{ENTER}'
+        $null = Wait-For 'entered full screen' { Test-Path "$evidence/entered-full-screen.ready" }
+        Focus-Address
+        $value.SetValue('full screen')
+        $null = Wait-For 'Exit Full Screen offer' { Test-Path "$evidence/exit-offer.ready" }
+        Send-FixtureKeys '{F11}'
+        $null = Wait-For 'reload fixture' { Test-Path "$evidence/reload-ready.txt" }
+        Focus-Address
+        Send-FixtureKeys '^r'
+        $null = Wait-For 'reload alias fixture' { Test-Path "$evidence/reload-alias.ready" }
+        Focus-Address
+        $value.SetValue('refresh')
+        $null = Wait-For 'reload offer' { Test-Path "$evidence/reload-offer.ready" }
+        $reload = Wait-For 'accessible Reload Page offer' {
+            $condition = [Windows.Automation.PropertyCondition]::new(
+                [Windows.Automation.AutomationElement]::NameProperty, 'Reload Page')
+            $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
+        }
+        $bounds = $reload.Current.BoundingRectangle
+        $cursor = [Windows.Forms.Cursor]::Position
+        try {
+            [void][FixtureDesktop]::Click($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),
+                [int]($bounds.Top + $bounds.Height / 2), $false)
+            $null = Wait-For 'search fixture' { Test-Path "$evidence/search-ready.txt" }
+        } finally {
+            [Windows.Forms.Cursor]::Position = $cursor
+        }
+        Focus-Address
+        $value.SetValue('C++ local fixture')
+        Send-FixtureKeys '{ENTER}'
+        $null = Wait-For 'local file fixture' { Test-Path "$evidence/file-ready.txt" }
+        Focus-Address
+        $value.SetValue((Get-Content -LiteralPath "$evidence/file-ready.txt" -Raw))
+        Send-FixtureKeys '{ENTER}'
+        $null = Wait-For 'UNC fixture' { Test-Path "$evidence/unc.ready" }
+        Focus-Address
+        $value.SetValue('\\localhost\fixture share\local.html')
+        $null = Wait-For 'UNC file offer' { Test-Path "$evidence/unc-offer.ready" }
+        Send-FixtureKeys '{ESC}'
+    }
     $null = Wait-For 'focus comparison' { Test-Path "$evidence/result.txt" }
+    if ($VerifyField -and @(Select-String -LiteralPath "$evidence/http.log" -SimpleMatch 'GET /profile.html?mode=search&q=').Count -ne 1) {
+        throw 'Expected exactly one request to the selected search route.'
+    }
     if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(8000)) {
         throw 'The fixture host did not close cleanly.'
     }
@@ -239,6 +304,7 @@ try {
     if (Test-Path $shutdownFailure) { throw (Get-Content -Raw $shutdownFailure) }
     if ($browser.ExitCode -ne 0) { throw "The fixture host exited with code $($browser.ExitCode)." }
     Get-Content "$evidence/result.txt"
+    if ($VerifyField) { Get-Content "$evidence/field-pass.txt" }
 } finally {
     if ($browser -and !$browser.HasExited) {
         [void]$browser.CloseMainWindow()

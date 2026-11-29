@@ -1,0 +1,97 @@
+"""Exercise the Windows DLL through its public C ABI without opening a page."""
+
+import ctypes
+import json
+import os
+from pathlib import Path
+import sys
+import uuid
+from contextlib import closing
+
+
+def bind(dll, name, result, *args):
+    function = getattr(dll, "yab_browser_" + name)
+    function.restype = result
+    function.argtypes = args
+    return function
+
+
+class Browser:
+    def __init__(self, dll, **configuration):
+        pointer, string, length = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32
+        version = bind(dll, "abi_version", ctypes.c_uint32)
+        assert version() == 1
+        create = bind(dll, "create_v1", pointer, string, length)
+        self.destroy = bind(dll, "destroy_v1", None, pointer)
+        self.apply = bind(dll, "apply_v1", length, pointer, string, length)
+        self.read = bind(dll, "read_v1", length, pointer, pointer, length)
+        data = json.dumps(dict(windowID=str(uuid.uuid4()), **configuration)).encode("utf-8")
+        self.handle = create(data, len(data))
+        assert self.handle
+
+    def close(self):
+        self.destroy(self.handle)
+
+    def command(self, operation, **arguments):
+        data = json.dumps(dict(operation=operation, **arguments)).encode("utf-8")
+        assert self.apply(self.handle, data, len(data)) == 0, operation
+        return self.reply()
+
+    def reply(self):
+        size = self.read(self.handle, None, 0)
+        assert size > 0
+        output = ctypes.create_string_buffer(size)
+        assert self.read(self.handle, output, size) == size
+        return json.loads(output.raw)
+
+
+def exercise(dll):
+    route = "https://search.example/?q=%s"
+    page = "http://127.0.0.1:8765/refresh"
+    capabilities = dict(canReload=True, canFullScreen=True, isFullScreen=False)
+    with closing(Browser(dll, searchTemplate=route)) as browser:
+        surface = browser.reply()["selection"]["surface"]
+        assert browser.command("submit", text=page.removeprefix("http://"))["navigateTo"] == page
+        browser.command("observe", observation=dict(kind="started", surface=surface, navigationID=1))
+        assert browser.command("observe", observation=dict(kind="completed", surface=surface, navigationID=1,
+                                                            url=page, title="Refresh Guide"))["accepted"]
+
+        args = dict(text="refresh", surface=surface, capabilities=capabilities)
+        reply = browser.command("offers", **args)
+        assert reply["accepted"] and "navigateTo" not in reply and "commandEffect" not in reply
+        field = reply["field"]
+        command, history, search = field["offers"]
+        assert [command["kind"], history["kind"], search["kind"]] == ["command", "history", "search"]
+        assert command["command"] == dict(id="reload", aliases=["refresh"], shortcut="Ctrl+R", exactMatch=True)
+        assert history["url"] == page and search["url"] == "https://search.example/?q=refresh"
+        activation = dict(offerContext=field["context"], **args)
+        result = browser.command("activateOffer", offer=command, **activation)
+        assert result["accepted"] and result["commandEffect"] == dict(id="reload", surface=surface)
+        assert browser.command("activateOffer", offer=history, **activation)["navigateTo"] == page
+        assert browser.command("activateOffer", offer=search, **activation)["navigateTo"] == search["url"]
+        assert not browser.command("activateOffer", offer=dict(search, url="https://other.example/"), **activation)["accepted"]
+
+        paths = {r"C:\Fixture Folder\a #4.html": "file:///C:/Fixture%20Folder/a%20%234.html",
+                 r"\\fixture-host\share\a b.html": "file://fixture-host/share/a%20b.html"}
+        for text, expected in paths.items():
+            file_field = browser.command("offers", **dict(args, text=text))["field"]
+            file, = file_field["offers"]
+            assert file["kind"] == "file" and file["url"] == expected
+            assert browser.command("activateOffer", offer=file, **dict(activation, text=text,
+                                                                      offerContext=file_field["context"]))["navigateTo"] == expected
+        assert "navigateTo" not in browser.command("submit", text=r"\\fixture-host")
+
+        replacement = browser.command("replaceSurface")["selection"]["surface"]
+        assert not browser.command("activateOffer", offer=command, **dict(activation, surface=replacement))["accepted"]
+
+    with closing(Browser(dll)) as browser:
+        assert browser.command("submit", text="loose words")["navigateTo"] == "https://www.google.com/search?q=loose%20words"
+    with closing(Browser(dll, searchTemplate="https://%s.example/")) as browser:
+        assert "navigateTo" not in browser.command("submit", text="loose words")
+
+
+if __name__ == "__main__":
+    bridge, runtime = map(Path, sys.argv[1:])
+    with os.add_dll_directory(str(runtime.resolve())):
+        exercise(ctypes.CDLL(str(bridge.resolve())))
+    print("Windows browser ABI v1 offers, activation, and compatibility passed.")

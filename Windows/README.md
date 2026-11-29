@@ -10,6 +10,18 @@ Use Windows 11 x64, Swift 6.4.3 with its matching SDK and runtime, Visual Studio
 
 Omit -Run to build only or add -Test to run the shared Swift suites before building. Build output lives in .build/windows/host. The ordinary development shell uses WebView2 and keeps its website data in the Yab Dev directory under LocalAppData.
 
+## Address field
+
+Type an address, Windows drive or UNC path, search phrase, or command name. Use the arrow keys and Enter to choose an offer. Exact available commands appear above matching history and the web search offer. Reload Page also matches "refresh". Type "full screen" to find the action for the current window state. Ctrl+R and F11 invoke these actions while the native shell has keyboard focus.
+
+Yab sends search text when you submit a search. The development build uses Google unless the YAB_WINDOWS_SEARCH_TEMPLATE environment variable supplies a valid HTTP or HTTPS search URL with a %s placeholder for the words.
+
+Run the address-field fixture on an unlocked desktop.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Field
+
+This run verifies the native offer order, full-screen state and shortcut, page reload, a search sent to a selected loopback route, a rendered drive file, and a UNC file offer. It checks the UNC URL without opening a network share.
+
 ## Compare the two engines
 
 Run on an unlocked desktop, one fixture at a time.
@@ -41,6 +53,11 @@ On Mac, run the normal Yab Dev build and the AddressTests, IDNTests, BrowserMode
 
 ## Swift ABI
 
-The C header describes the version and buffer ownership. Create takes UTF-8 JSON with a windowID UUID and optional spaces array. Each Space has an id UUID, ownSignIns flag, and optional signInWith UUID. Omit spaces to use the default Space.
+The C header describes the version and buffer ownership. Create takes UTF-8 JSON with `windowID`, optional `spaces`, and optional `searchTemplate`. Each Space has an `id`, `ownSignIns`, and optional `signInWith`. Omit `spaces` to use the default Space. Omit `searchTemplate` to use Google. An invalid template disables search for the model.
 
-The host serializes apply and read calls on the UI thread. Apply takes a JSON command with an operation of submit, selectSpace, replaceSurface, or observe. Read returns the current selection, an accepted flag, and an optional navigateTo effect. An observation carries the tab ID, surface generation, and engine navigation ID. The engine adapters copy events into this same contract. [C header](Bridge/YabBrowserBridge.h) · [Wire types](Bridge/YabBrowserBridge.swift) · [Browser ownership](../docs/windows-port-boundary.md)
+The host serializes apply and read calls on the UI thread. `submit`, `selectSpace`, `replaceSurface`, and `observe` return the current `selection`, an `accepted` flag, and any `navigateTo` effect. An observation carries the tab ID, surface generation, and engine navigation ID.
+
+- `offers` takes the current text, surface, and native command capabilities. It returns ordered offers and an offer context without starting navigation or running a command.
+- `activateOffer` takes the current text, surface, and capabilities, plus the original context and the chosen offer. It recomposes the offers and rejects stale input, navigation, or capability state. An accepted activation returns `navigateTo` or a `commandEffect` tied to the current surface.
+
+The headless `Windows/Tests/browser_bridge.py` smoke test takes the built DLL path and matching Swift runtime `usr/bin` path. [C header](Bridge/YabBrowserBridge.h) · [Wire types](Bridge/YabBrowserBridge.swift) · [Browser ownership](../docs/windows-port-boundary.md)

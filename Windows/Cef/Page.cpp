@@ -204,6 +204,11 @@ public:
             browser_->GetMainFrame()->LoadURL(url);
     }
 
+    void Reload() {
+        if (browser_)
+            browser_->Reload();
+    }
+
     void Focus() {
         if (browser_) {
             SetForegroundWindow(slot_);
@@ -299,6 +304,10 @@ EXPORT void yab_cef_navigate(Page* page, const wchar_t* url) {
 }
 EXPORT void yab_cef_focus(Page* page) {
     CefPostTask(TID_UI, base::BindOnce(&Page::Focus, CefRefPtr<Page>(page)));
+}
+
+EXPORT void yab_cef_reload(Page* page) {
+    CefPostTask(TID_UI, base::BindOnce(&Page::Reload, CefRefPtr<Page>(page)));
 }
 EXPORT int yab_cef_evaluate(Page* page, int id, const wchar_t* script) {
     return CefPostTask(TID_UI, base::BindOnce(&Page::Evaluate, CefRefPtr<Page>(page), id, std::wstring(script)));

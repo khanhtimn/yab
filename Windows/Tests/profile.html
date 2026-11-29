@@ -24,11 +24,17 @@
     retired: "Retired page",
     current: "Replacement page",
     separate: "Separate website profile",
-    linked: "Linked page"
+    linked: "Linked page",
+    history: "Full screen shortcuts",
+    search: "Selected search route"
   }[mode] || "Website profile fixture";
   if (mode === "write") {
     document.cookie = "fixture=fixture-user; Path=/; SameSite=Lax";
     localStorage.setItem("identity", "fixture-user");
+  }
+  if (mode === "history") {
+    const reloads = Number(sessionStorage.getItem("fixtureReloads") || "0");
+    sessionStorage.setItem("fixtureReloads", String(reloads + 1));
   }
   document.querySelector("#cookie").textContent = document.cookie || "(empty)";
   document.querySelector("#storage").textContent = localStorage.getItem("identity") || "(empty)";

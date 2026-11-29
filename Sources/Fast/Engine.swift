@@ -98,14 +98,7 @@ enum Engine: String, CaseIterable, Identifiable {
     }
 
     static func host(of template: String) -> String? {
-        let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.contains("%s"),
-              let a = URLComponents(string: trimmed.replacingOccurrences(of: "%s", with: "a")),
-              let b = URLComponents(string: trimmed.replacingOccurrences(of: "%s", with: "b")),
-              let scheme = a.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = a.host, !host.isEmpty, host == b.host
-        else { return nil }
-        return host.lowercased()
+        Address.searchTemplateHost(template)
     }
 }
 

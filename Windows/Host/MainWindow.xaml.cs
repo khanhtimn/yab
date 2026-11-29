@@ -1,8 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using System.Runtime.InteropServices;
-using Windows.System;
 
 namespace YabWindows;
 
@@ -14,11 +12,12 @@ public sealed partial class MainWindow : Window
     private PageSurface? surface;
     private bool closed;
 
-    internal MainWindow(PageEngine candidate, string dataRoot, SpaceMembership[]? spaces = null, string? fixtureOrigin = null)
+    internal MainWindow(PageEngine candidate, string dataRoot, SpaceMembership[]? spaces = null,
+                        string? fixtureOrigin = null, string? searchTemplate = null)
     {
         InitializeComponent();
         Directory.CreateDirectory(dataRoot);
-        browser = new BrowserBridge(Guid.NewGuid(), spaces);
+        browser = new BrowserBridge(Guid.NewGuid(), spaces, searchTemplate);
         engine = candidate switch
         {
             PageEngine.WebView2 => new WebView2Engine(dataRoot),
@@ -30,6 +29,7 @@ public sealed partial class MainWindow : Window
         };
         if (candidate == PageEngine.Cef)
             AppWindow.Closing += OnCefWindowClosing;
+        InitializeAddressField();
         Closed += (_, _) =>
         {
             closed = true;
@@ -78,22 +78,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void OnAddressKeyDown(object sender, KeyRoutedEventArgs args)
-    {
-        if (closed)
-            return;
-        if (args.Key == VirtualKey.Escape && page is not null)
-        {
-            args.Handled = true;
-            page.RestoreFocus();
-            return;
-        }
-        if (args.Key != VirtualKey.Enter)
-            return;
-        args.Handled = true;
-        SubmitAddress(AddressBox.Text);
-    }
-
     internal void SubmitAddress(string text)
     {
         if (closed)
@@ -110,7 +94,7 @@ public sealed partial class MainWindow : Window
             return;
 
         AddressBox.IsEnabled = false;
-        AddressBox.Text = selection.Url ?? "";
+        SetCommittedAddress(selection.Url);
 
         var previous = page;
         var next = engine.Create(selection, Receive, () =>
@@ -160,8 +144,8 @@ public sealed partial class MainWindow : Window
     private BrowserUpdate Observe(PageObservation observation)
     {
         var update = browser.Observe(observation);
-        if (update.Accepted && observation.Kind == "completed" && observation.Url is not null)
-            AddressBox.Text = update.Selection.Url ?? "";
+        if (update.Accepted && observation.Kind == "completed" && observation.Url is not null && !editingAddress)
+            SetCommittedAddress(update.Selection.Url);
         return update;
     }
 

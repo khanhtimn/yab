@@ -6,6 +6,7 @@ namespace YabWindows;
 
 internal sealed class BrowserFixture(string evidence, string origin, PageEngine candidate)
 {
+    private const string SearchText = "C++ local fixture";
     private readonly Guid workID = Guid.NewGuid();
     private readonly Guid sharedID = Guid.NewGuid();
     private readonly Guid separateID = Guid.NewGuid();
@@ -27,11 +28,14 @@ internal sealed class BrowserFixture(string evidence, string origin, PageEngine 
             var engine => throw new InvalidOperationException($"Unknown fixture engine: {engine}."),
         };
         var fixture = new BrowserFixture(evidence, origin, candidate);
+        var searchTemplate = Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_FIELD") == "1"
+            ? fixture.Url("search") + "&q=%s"
+            : null;
         var window = new MainWindow(candidate, Path.Combine(evidence, "profile"), [
             new(fixture.workID, true),
             new(fixture.sharedID, true, fixture.workID),
             new(fixture.separateID, true),
-        ], origin);
+        ], origin, searchTemplate);
         window.Activate();
         _ = fixture.RunAsync(window);
         return window;
@@ -108,12 +112,70 @@ internal sealed class BrowserFixture(string evidence, string origin, PageEngine 
             var focus = shortcutWorked
                 ? "Ctrl+L and Escape passed"
                 : "Ctrl+L reached the page instead of Address; Escape after clicking Address passed";
+            if (Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_FIELD") == "1")
+            {
+                await CheckAddressFieldAsync(window);
+                Signal("field-pass.txt", "Address offers, keyboard and mouse commands, search, drive file, and UNC routing passed.");
+            }
             Signal("result.txt", $"{candidate}: navigation, profiles, and stale observation passed. {focus}.");
         }
         catch (Exception error)
         {
             File.WriteAllText(Path.Combine(evidence, "failure.txt"), error.ToString());
         }
+    }
+
+    private async Task CheckAddressFieldAsync(MainWindow window)
+    {
+        window.SubmitAddress(Url("history"));
+        await WaitForPageAsync(window, "history", "Full screen shortcuts");
+        Signal("field.ready");
+        await WaitForAsync(() => window.OfferTitles.FirstOrDefault() == "Enter Full Screen",
+                           "exact full screen command in the native offer list");
+        var titles = window.OfferTitles;
+        Require(titles.Count >= 3 && titles[1] == "Full screen shortcuts" && titles[2].Contains("full screen"),
+                $"Expected the exact command before history and web search, got {string.Join(", ", titles)}.");
+        Log($"Composed offers for full screen: {string.Join(", ", titles)}.");
+        await PauseForScreenshotAsync("field-offers");
+
+        await WaitForAsync(() => window.InFullScreen, "keyboard activation of Enter Full Screen");
+        Signal("entered-full-screen.ready");
+        await WaitForAsync(() => window.OfferTitles.FirstOrDefault() == "Exit Full Screen",
+                           "updated full screen toggle in the native offer list");
+        Signal("exit-offer.ready");
+        await WaitForAsync(() => !window.InFullScreen, "F11 exiting full screen");
+        Log("Enter Full Screen ran from the offer list. The state changed to Exit Full Screen, and F11 exited.");
+        Signal("reload-ready.txt");
+
+        await ReadFocusAsync(window, "Number(sessionStorage.getItem('fixtureReloads'))",
+                             result => result.GetInt32() >= 2, "Ctrl+R to reload the current page");
+        Log("Ctrl+R reloaded the page.");
+        Signal("reload-alias.ready");
+        await WaitForAsync(() => window.OfferTitles.FirstOrDefault() == "Reload Page", "refresh alias in the native offer list");
+        Signal("reload-offer.ready");
+        await ReadFocusAsync(window, "Number(sessionStorage.getItem('fixtureReloads'))",
+                             result => result.GetInt32() >= 3, "clicking the Reload Page offer");
+        Log("Clicking the Reload Page offer matched by refresh reloaded the page.");
+        Signal("search-ready.txt");
+        var searchUrl = Url("search") + "&q=C%2B%2B%20local%20fixture";
+        await WaitForAsync(() => window.Selection.Url == searchUrl, "selected search route");
+        var words = await window.Page!.ReadFixtureAsync("new URLSearchParams(location.search).get('q')");
+        Require(JsonSerializer.Deserialize<string>(words) == SearchText, "The selected route must receive the exact search text.");
+        Log($"The selected local search route received {SearchText}.");
+        var local = Path.Combine(evidence, "Local address fixture.html");
+        File.WriteAllText(local, "<!doctype html><title>Local address fixture</title><h1>Local address fixture</h1>");
+        Signal("file-ready.txt", local);
+        await WaitForAsync(() => window.Selection.Title == "Local address fixture", "opening a drive path");
+        Require(window.Selection.Url?.StartsWith("file:", StringComparison.Ordinal) == true,
+                "A drive path must navigate using the file scheme.");
+        Log($"Drive path rendered from {window.Selection.Url}.");
+
+        Signal("unc.ready");
+        await WaitForAsync(() => window.FirstOffer is { Kind: "file", Url: "file://localhost/fixture%20share/local.html" },
+                           "UNC path offered as a local file URL");
+        Log("UNC path offered as file://localhost/fixture%20share/local.html without a search offer.");
+        Signal("unc-offer.ready");
+        await WaitForAsync(() => window.FirstOffer is null, "dismissal of the UNC offer");
     }
 
     private async Task<bool> CheckFocusAsync(MainWindow window)

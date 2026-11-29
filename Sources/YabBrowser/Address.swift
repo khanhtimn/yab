@@ -78,6 +78,49 @@ package enum Address {
         url(from: typed) ?? searchURL(for: typed, template: searchTemplate())
     }
 
+    enum WindowsFieldIntent {
+        case address(URL), file(URL), query(String), none
+    }
+
+    static func windowsFieldIntent(for typed: String) -> WindowsFieldIntent {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return .none }
+        if PlatformAddressPath.resemblesWindowsPath(text) {
+            return PlatformAddressPath.resolveWindows(text).map(WindowsFieldIntent.file) ?? .none
+        }
+        if !text.contains(where: \.isWhitespace),
+           let address = url(from: text, names: true, resolvePath: PlatformAddressPath.resolveWindows),
+           let parts = URLComponents(url: address, resolvingAgainstBaseURL: false) {
+            switch parts.scheme?.lowercased() {
+            case "http", "https":
+                guard parts.host?.isEmpty == false, parts.port.map({ (1...65535).contains($0) }) ?? true else { return .none }
+                return .address(address)
+            case "file":
+                return PlatformAddressPath.isWindowsFileURL(parts) ? .file(address) : .none
+            case "about", "data":
+                return .address(address)
+            default:
+                return .none
+            }
+        }
+        return resemblesAddress(text) ? .none : .query(text)
+    }
+
+    private static func resemblesAddress(_ text: String) -> Bool {
+        let head = text.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+        if let (host, _) = split(head), looksLikeHost(host) { return true }
+        guard let colon = text.firstIndex(of: ":") else { return false }
+        let scheme = text[..<colon].lowercased()
+        guard let first = scheme.first, first.isLetter, first.isASCII,
+              scheme.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "+-.".contains($0)) }) else { return false }
+        if schemes.contains(scheme) { return true }
+        let rest = text[text.index(after: colon)...]
+        // Keep prose and the low-number idiom that Address treats as words.
+        guard let next = rest.first, !next.isWhitespace else { return false }
+        let number = rest.prefix { !$0.isWhitespace }
+        return !number.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
     package static func searchURL(for text: String, template: String) -> URL? {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Escape the query as words and the rest of the template as an address.
@@ -86,6 +129,18 @@ package enum Address {
               let base = URL(string: template.replacingOccurrences(of: "%s", with: searchMark))?.absoluteString
         else { return nil }
         return URL(string: base.replacingOccurrences(of: searchMark, with: escaped))
+    }
+
+    /// A web template with a fixed host, even after the query is filled in.
+    package static func searchTemplateHost(_ template: String) -> String? {
+        let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.contains("%s"),
+              let a = URLComponents(string: trimmed.replacingOccurrences(of: "%s", with: "a")),
+              let b = URLComponents(string: trimmed.replacingOccurrences(of: "%s", with: "b")),
+              let scheme = a.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = a.host, !host.isEmpty, host == b.host
+        else { return nil }
+        return host.lowercased()
     }
 
     /// What the field finished, read back as an address. History names a
