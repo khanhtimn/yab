@@ -315,7 +315,7 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
         try
         {
             foreach (var symbol in new[] { "yab_browser_abi_version", "yab_browser_create_v1", "yab_browser_destroy_v1",
-                                           "yab_browser_apply_v1", "yab_browser_read_v1" })
+                                           "yab_browser_apply_v1", "yab_browser_read_v1", "yab_browser_session_read_v1" })
             {
                 Require(NativeLibrary.TryGetExport(dll, symbol, out _), $"Missing named C ABI export {symbol}.");
                 lines.Add($"export {symbol}");

@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import Testing
 @testable import Fast
 
@@ -54,5 +55,24 @@ struct SessionIDTests {
             #expect(!row.tabs.map(\.id).contains(taken))
             #expect(Set(row.tabs.map(\.id)).count == 3)
         }
+    }
+
+    @Test func readsLegacySessionWithoutOptionalFields() throws {
+        let window = UUID()
+        let file = Store.file("session-window-\(window.uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let legacy = """
+        {"tabs":[{"url":"https://legacy.example/first","title":"First","pin":"F"},
+                 {"url":"https://legacy.example/second","title":"Second"}],"active":1}
+        """
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(legacy.utf8).write(to: file, options: .atomic)
+
+        let restored = Session.read(window: window)
+        #expect(restored.tabs.map(\.url) == ["https://legacy.example/first", "https://legacy.example/second"])
+        #expect(restored.tabs.first?.pin == "F")
+        #expect(restored.front == 1)
+        #expect(restored.pairs == nil)
+        #expect(restored.tabs.allSatisfy { $0.id == nil && $0.folderPath == nil })
     }
 }

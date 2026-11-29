@@ -5,3 +5,4 @@ EXPORTS
     yab_browser_destroy_v1
     yab_browser_apply_v1
     yab_browser_read_v1
+    yab_browser_session_read_v1

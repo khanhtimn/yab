@@ -20,6 +20,10 @@ void yab_browser_destroy_v1(yab_browser_model *model);
 int32_t yab_browser_apply_v1(yab_browser_model *model, const uint8_t *input, int32_t length);
 int32_t yab_browser_read_v1(yab_browser_model *model, uint8_t *output, int32_t capacity);
 
+/* Read the versioned logical session using the same size and copy contract.
+ * Restore by passing that JSON as the session member of the create input. */
+int32_t yab_browser_session_read_v1(yab_browser_model *model, uint8_t *output, int32_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

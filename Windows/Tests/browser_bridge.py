@@ -17,7 +17,7 @@ def bind(dll, name, result, *args):
 
 
 class Browser:
-    def __init__(self, dll, **configuration):
+    def __init__(self, dll, window_id=None, **configuration):
         pointer, string, length = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32
         version = bind(dll, "abi_version", ctypes.c_uint32)
         assert version() == 1
@@ -25,23 +25,34 @@ class Browser:
         self.destroy = bind(dll, "destroy_v1", None, pointer)
         self.apply = bind(dll, "apply_v1", length, pointer, string, length)
         self.read = bind(dll, "read_v1", length, pointer, pointer, length)
-        data = json.dumps(dict(windowID=str(uuid.uuid4()), **configuration)).encode("utf-8")
+        self.read_session = bind(dll, "session_read_v1", length, pointer, pointer, length)
+        self.window_id = window_id or str(uuid.uuid4())
+        data = json.dumps(dict(windowID=self.window_id, **configuration)).encode("utf-8")
         self.handle = create(data, len(data))
         assert self.handle
 
     def close(self):
         self.destroy(self.handle)
 
-    def command(self, operation, **arguments):
-        data = json.dumps(dict(operation=operation, **arguments)).encode("utf-8")
+    def command(self, operation, window_id=None, **arguments):
+        request = dict(operation=operation, **arguments)
+        if window_id:
+            request = dict(windowID=window_id, command=request)
+        data = json.dumps(request).encode("utf-8")
         assert self.apply(self.handle, data, len(data)) == 0, operation
         return self.reply()
 
     def reply(self):
-        size = self.read(self.handle, None, 0)
+        return self.read_json(self.read)
+
+    def session(self):
+        return self.read_json(self.read_session)
+
+    def read_json(self, read):
+        size = read(self.handle, None, 0)
         assert size > 0
         output = ctypes.create_string_buffer(size)
-        assert self.read(self.handle, output, size) == size
+        assert read(self.handle, output, size) == size
         return json.loads(output.raw)
 
 
@@ -118,10 +129,35 @@ def exercise_moves(dll):
         assert not browser.command("observe", observation=dict(kind="started", surface=first, navigationID=2))["accepted"]
 
 
+def exercise_session(dll):
+    page = "https://example.test/kept"
+    second = str(uuid.uuid4())
+    with closing(Browser(dll)) as first:
+        surface = first.command("submit", text=page)["selection"]["surface"]
+        first.command("observe", observation=dict(kind="started", surface=surface, navigationID=1, url=page))
+        first.command("observe", observation=dict(kind="completed", surface=surface, navigationID=1, url=page))
+        first.command("setTabPlacement", tabID=surface["tabID"], placement="kept")
+        mirror, = first.command("openWindow", window_id=second)["snapshot"]["rows"][0]["tabs"]
+        assert mirror["mirrorID"] == surface["tabID"]
+        assert mirror["surface"]["tabID"] != surface["tabID"]
+        first.command("newTab")
+        saved = first.session()
+        assert saved["version"] == 1 and saved["revision"] > 0 and len(saved["windows"]) == 2
+        window_id = first.window_id
+    with closing(Browser(dll, window_id=window_id, session=saved)) as restored:
+        assert restored.reply()["snapshot"]["visibleSurfaces"] == []
+        tab, = restored.reply()["snapshot"]["rows"][0]["tabs"]
+        assert tab["surface"]["tabID"] == surface["tabID"]
+        assert tab["surface"]["generation"] != surface["generation"] and tab["url"] == page
+        secondary, = restored.command("current", window_id=second)["snapshot"]["rows"][0]["tabs"]
+        assert secondary["surface"]["tabID"] == mirror["surface"]["tabID"]
+
+
 if __name__ == "__main__":
     bridge, runtime = map(Path, sys.argv[1:])
     with os.add_dll_directory(str(runtime.resolve())):
         dll = ctypes.CDLL(str(bridge.resolve()))
         exercise(dll)
         exercise_moves(dll)
-    print("Windows browser ABI v1 offers, activation, and compatibility passed.")
+        exercise_session(dll)
+    print("Windows browser ABI v1 offers, moves, session restore, and compatibility passed.")

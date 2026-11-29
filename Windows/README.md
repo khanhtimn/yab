@@ -34,6 +34,14 @@ This fixture uses native field commands, menus, the Space picker, and tab contro
 
 The Space fixture passed with both WebView2 composition and stock CEF on Windows 11 x64 build 26300. Add `-Engine cef` to repeat the cases with CEF.
 
+## Session restore
+
+The Windows development host stores its versioned session in `%LOCALAPPDATA%\Yab Dev\windows-session.json`. Swift decides which pages, folders, and selections survive. The host writes revisions in order and atomically replaces the file. It quarantines corrupt files and preserves files written by a different format version. The Mac session format and sync format are independent.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Session
+
+The session fixture starts two native windows with a fresh profile and restarts the process with the same session file. It checks tab IDs and order, shared pins and independent kept pages, nested folders, a live split, and a window whose selection is empty after relaunch.
+
 ## Compare the two engines
 
 Run on an unlocked desktop, one fixture at a time.
@@ -43,7 +51,7 @@ Run on an unlocked desktop, one fixture at a time.
 
 The CEF build uses CMake 3.21 or newer. Set YAB_CMAKE to the executable path if CMake is outside PATH. The first build downloads the pinned stock CEF x64 minimal distribution and verifies its official checksum. CEF is available in the fixture build with a fresh profile and a loopback-only origin. This trial uses software rendering and has no CEF sandbox bootstrap.
 
-Both runs start the same WinUI shell and local HTTP fixture. The verifier types an address, follows an in-page link, checks cookie and local storage across shared and independent website profiles, delivers a retired surface's completion after its replacement, and exercises Ctrl+L and Escape from a real webpage input. The runtime log records the actual version and hosting mode, the Swift libraries, and all five named C ABI exports.
+Both runs start the same WinUI shell and local HTTP fixture. The verifier types an address, follows an in-page link, checks cookie and local storage across shared and independent website profiles, delivers a retired surface's completion after its replacement, and exercises Ctrl+L and Escape from a real webpage input. The runtime log records the actual version and hosting mode, the Swift libraries, and the named C ABI exports.
 
 The verifier prints an evidence directory under .build/windows containing screenshots, the loopback request log, runtime details, observations, and the result. A WebView2 Ctrl+L miss is reported in the result after Escape is checked from a separate native Address click. Regressions in CEF's focus round trip and either engine's shared fixture fail the run. Set YAB_PYTHON to use another Python 3 executable. Use -SkipBuild to reuse a fixture host built for the requested engine.
 
@@ -65,7 +73,7 @@ On Mac, run the normal Yab Dev build and the AddressTests, IDNTests, BrowserMode
 
 ## Swift ABI
 
-The C header describes the version and buffer ownership. Create takes UTF-8 JSON with `windowID`, optional `spaces`, and optional `searchTemplate`. Each Space has an `id`, `ownSignIns`, and optional `signInWith`. Omit `spaces` to use the default Space. Omit `searchTemplate` to use Google. An invalid template disables search for the model.
+The C header describes the version and buffer ownership. Create takes UTF-8 JSON with `windowID`, optional `spaces`, and optional `searchTemplate`. Each Space has an `id`, `ownSignIns`, and optional `signInWith`. Omit `spaces` to use the default Space. Omit `searchTemplate` to use Google. An invalid template disables search for the model. `yab_browser_session_read_v1` copies a versioned logical snapshot. Pass that object in `session` to restore it on create. Commands can target a window via a `{windowID, command}` wrapper. `openWindow` creates a window in the same session, and `current` reads that window's state.
 
 The host serializes apply and read calls on the UI thread. Every reply includes `accepted`, `selection`, `snapshot`, and `navigations`. The snapshot contains `activeSpaceID`, ordered `rows`, ordered `visibleSurfaces`, and `canUndoMove`. A row contains `id`, `name`, `profileID`, ordered `tabs`, optional `selectedTabID`, and `splits`. A tab contains `surface`, optional `url`, and optional `title`. A split contains `id`, `firstTabID`, and `secondTabID`.
 

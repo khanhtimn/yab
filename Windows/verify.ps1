@@ -2,11 +2,15 @@ param(
     [switch]$SkipBuild,
     [Alias('Field')][switch]$VerifyField,
     [switch]$Spaces,
+    [switch]$Session,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2'
 )
 
 $ErrorActionPreference = 'Stop'
 if ($VerifyField -and $Engine -ne 'webview2') { throw 'Run the field fixture with WebView2 to exercise the drive path.' }
+if ($Session -and ($Engine -ne 'webview2' -or $VerifyField -or $Spaces)) {
+    throw 'Run -Session by itself with WebView2.'
+}
 $build = Join-Path $PSScriptRoot '../.build/windows'
 if (!$SkipBuild) { & "$PSScriptRoot/build.ps1" -Fixture -Engine $Engine }
 $app = Join-Path $build 'fixture-host/YabWindows.exe'
@@ -295,10 +299,31 @@ try {
     $env:YAB_WINDOWS_ENGINE = $Engine
     $env:YAB_WINDOWS_VERIFY_FIELD = if ($VerifyField) { '1' } else { '0' }
     $env:YAB_WINDOWS_VERIFY_SPACES = if ($Spaces) { '1' } else { '0' }
+    $env:YAB_WINDOWS_VERIFY_SESSION = if ($Session) { '1' } else { '0' }
     $appDir = Split-Path $app -Parent
     $runtime = (Get-Content "$appDir/swift-runtime.txt" -Raw).Trim()
     $env:DOTNET_ROOT = (Get-Content "$appDir/dotnet-root.txt" -Raw).Trim()
     $env:Path = $runtime + ';' + (($env:Path -split ';' | Where-Object { $_ -notmatch '\\Swift\\Toolchains\\' }) -join ';')
+
+    if ($Session) {
+        foreach ($stage in 'session-saved', 'session-restored') {
+            $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
+            $handle = Wait-For $stage {
+                if (Test-Path "$evidence/$stage.ready") {
+                    $readyHandle = Get-Content -Raw "$evidence/$stage.ready"
+                    if ($readyHandle) { [IntPtr]([long]$readyHandle) }
+                }
+            }
+            Save-Window $handle $stage
+            New-Item -ItemType File "$evidence/$stage.continue" | Out-Null
+            if (!$browser.WaitForExit(15000) -or $browser.ExitCode -ne 0) {
+                throw "The $stage host did not close cleanly."
+            }
+            if (Test-Path "$evidence/failure.txt") { throw (Get-Content -Raw "$evidence/failure.txt") }
+        }
+        Get-Content "$evidence/session-pass.txt"
+        return
+    }
 
     $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
     $window = Wait-For 'Yab Dev window' {

@@ -15,13 +15,17 @@ public sealed partial class MainWindow : Window
     private BrowserSnapshot? presented;
     private bool presenting;
     private bool closed;
+    private bool sessionRefreshPending;
 
     internal MainWindow(PageEngine candidate, string dataRoot, SpaceMembership[]? spaces = null,
                         string? fixtureOrigin = null, string? searchTemplate = null)
+        : this(candidate, dataRoot, new BrowserBridge(Guid.NewGuid(), spaces, searchTemplate), fixtureOrigin) { }
+
+    internal MainWindow(PageEngine candidate, string dataRoot, BrowserBridge browser, string? fixtureOrigin = null)
     {
         InitializeComponent();
         Directory.CreateDirectory(dataRoot);
-        browser = new BrowserBridge(Guid.NewGuid(), spaces, searchTemplate);
+        this.browser = browser;
         engine = candidate switch
         {
             PageEngine.WebView2 => new WebView2Engine(dataRoot),
@@ -34,12 +38,31 @@ public sealed partial class MainWindow : Window
         if (candidate == PageEngine.Cef)
             AppWindow.Closing += OnCefWindowClosing;
         InitializeAddressField();
+        browser.Changed += OnOtherWindowChanged;
         Closed += (_, _) =>
         {
             closed = true;
             DisposePages();
+            browser.Changed -= OnOtherWindowChanged;
             browser.Dispose();
         };
+    }
+
+    private void OnOtherWindowChanged()
+    {
+        if (closed || sessionRefreshPending)
+            return;
+        sessionRefreshPending = true;
+        DispatcherQueue.TryEnqueue(RefreshSession);
+    }
+
+    private async void RefreshSession()
+    {
+        if (closed || presenting)
+            return;
+        sessionRefreshPending = false;
+        if (Root.IsLoaded)
+            await RunWindowCommand(browser.ReadUpdate);
     }
 
     private async void OnCefWindowClosing(Microsoft.UI.Windowing.AppWindow sender,
@@ -130,10 +153,12 @@ public sealed partial class MainWindow : Window
                 if (closed)
                     return;
                 var key = visible[index];
+                string? restoredAddress = null;
                 if (!pages.TryGetValue(key, out var live))
                 {
                     var tab = activeRow.Tabs.Single(tab => tab.Surface == key);
                     live = await OpenPageAsync(selection with { Surface = key, Url = tab.Url, Title = tab.Title }, index, visible.Length);
+                    restoredAddress = tab.Url;
                 }
                 if (closed)
                     return;
@@ -144,6 +169,10 @@ public sealed partial class MainWindow : Window
                     if (key == surface)
                         SetCommittedAddress(address);
                     live.Navigate(address);
+                }
+                else if (restoredAddress is not null)
+                {
+                    live.Navigate(restoredAddress);
                 }
             }
         }
@@ -156,6 +185,8 @@ public sealed partial class MainWindow : Window
                 foreach (var retired in pages.Keys.Where(key => !retained.Contains(key)).ToArray())
                     RetirePage(retired);
                 SetControlsEnabled(true);
+                if (sessionRefreshPending)
+                    DispatcherQueue.TryEnqueue(RefreshSession);
             }
         }
     }
@@ -253,6 +284,7 @@ public sealed partial class MainWindow : Window
     }
 
 #if YAB_FIXTURE
+    internal Task RunFixtureCommand(Func<BrowserBridge, BrowserUpdate> command) => RunWindowCommand(() => command(browser));
     internal Func<PageObservation, bool>? HoldObservation { get; set; }
     internal BrowserSelection Selection => browser.ReadUpdate().Selection;
     internal BrowserSnapshot Snapshot => browser.ReadUpdate().Snapshot;
