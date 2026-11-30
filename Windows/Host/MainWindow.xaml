@@ -5,6 +5,9 @@
     xmlns:local="using:YabWindows"
     Title="Yab Dev">
     <Grid x:Name="Root" Loaded="OnLoaded">
+        <Grid.Resources>
+            <Style x:Key="RecoverPageButtonStyle" TargetType="Button" BasedOn="{StaticResource AccentButtonStyle}"/>
+        </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>

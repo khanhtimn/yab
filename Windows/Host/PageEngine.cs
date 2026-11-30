@@ -19,10 +19,13 @@ internal interface ILivePage : IDisposable
     void Navigate(string url);
     void Reload();
     void RestoreFocus();
+    void SetSelectedForInspection(bool selected) { }
+    Task<bool> OpenDevToolsAsync(ulong navigationID);
 #if YAB_FIXTURE
     string FixtureProfile { get; }
     string FixtureRuntime { get; }
     Task<string> ReadFixtureAsync(string script);
+    void FailFixtureRenderer(PageDocument expected, string origin);
 #endif
 }
 
@@ -47,6 +50,8 @@ internal sealed class WebView2Page(
 {
     private readonly WebView2 view = new();
     private bool closed;
+    private bool rendererFailed;
+    private ulong? latestNavigation;
     private ulong? document;
 
     public FrameworkElement View => view;
@@ -72,21 +77,40 @@ internal sealed class WebView2Page(
         view.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => pageFocused()), true);
         core.NavigationStarting += (_, args) =>
         {
+            if (closed || rendererFailed)
+            {
+                args.Cancel = true;
+                return;
+            }
+            if (latestNavigation is ulong latest && args.NavigationId < latest)
+                return;
+            latestNavigation = args.NavigationId;
             document = null;
             observe(new("started", selection.Surface, args.NavigationId, args.Uri));
         };
         core.NavigationCompleted += (_, args) =>
         {
+            if (closed || rendererFailed || latestNavigation != args.NavigationId)
+                return;
             document = args.IsSuccess ? args.NavigationId : null;
             observe(new("completed", selection.Surface, args.NavigationId,
                         args.IsSuccess ? core.Source : null, args.IsSuccess ? core.DocumentTitle : null));
+        };
+        core.ProcessFailed += (_, args) =>
+        {
+            if (closed || rendererFailed || args.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited)
+                return;
+            rendererFailed = true;
+            document = null;
+            observe(new("rendererFailed", selection.Surface, 0,
+                        FailureReason: $"{args.ProcessFailedKind}, reason={args.Reason}, exit={args.ExitCode}"));
         };
         if (privateSession.HasValue)
         {
             core.NewWindowRequested += (_, args) =>
             {
                 args.Handled = true;
-                if (args.IsUserInitiated && document is ulong navigationID)
+                if (!closed && args.IsUserInitiated && document is ulong navigationID)
                     observe(new("openLink", selection.Surface, navigationID, args.Uri));
             };
         }
@@ -96,20 +120,55 @@ internal sealed class WebView2Page(
 
     public void Navigate(string url)
     {
-        if (Uri.TryCreate(url, UriKind.Absolute, out var address) &&
+        if (!rendererFailed && Uri.TryCreate(url, UriKind.Absolute, out var address) &&
             address.Scheme is "http" or "https" or "file" or "about" or "data")
+        {
+            document = null;
             view.CoreWebView2.Navigate(url);
+        }
     }
 
-    public void Reload() => view.CoreWebView2?.Reload();
+    public void Reload()
+    {
+        if (!rendererFailed)
+        {
+            document = null;
+            view.CoreWebView2?.Reload();
+        }
+    }
     public void RestoreFocus() => view.Focus(FocusState.Programmatic);
+
+    public Task<bool> OpenDevToolsAsync(ulong navigationID)
+    {
+        if (closed || rendererFailed || document != navigationID || view.CoreWebView2 is not { } core ||
+            !core.Settings.AreDevToolsEnabled)
+            return Task.FromResult(false);
+        core.OpenDevToolsWindow();
+        return Task.FromResult(true);
+    }
 
 #if YAB_FIXTURE
     public string FixtureProfile => view.CoreWebView2.Profile.ProfileName;
     public string FixtureRuntime =>
         $"WebView2 {view.CoreWebView2.Environment.BrowserVersionString}; WinUI WebView2 composition control; " +
-        $"browser pid={view.CoreWebView2.BrowserProcessId}";
+        $"browser pid={view.CoreWebView2.BrowserProcessId}, main frame id={view.CoreWebView2.FrameId}";
     public async Task<string> ReadFixtureAsync(string script) => await view.CoreWebView2.ExecuteScriptAsync(script);
+
+    public void FailFixtureRenderer(PageDocument expected, string origin)
+    {
+        var core = view.CoreWebView2;
+        if (closed || rendererFailed || expected.Surface != selection.Surface || document != expected.NavigationID ||
+            !Uri.TryCreate(core.Source, UriKind.Absolute, out var address) || address.Scheme != "http" ||
+            address.Host != "127.0.0.1" || address.GetLeftPart(UriPartial.Authority) != origin)
+            throw new InvalidOperationException("The WebView2 renderer must belong to the committed loopback fixture.");
+        _ = ObserveFixtureCrashRequestAsync(core);
+    }
+
+    private static async Task ObserveFixtureCrashRequestAsync(CoreWebView2 core)
+    {
+        try { await core.CallDevToolsProtocolMethodAsync("Page.crash", "{}"); }
+        catch (System.Runtime.InteropServices.COMException) { /* The fixture waits for ProcessFailed. */ }
+    }
 #endif
 
     public void Dispose()

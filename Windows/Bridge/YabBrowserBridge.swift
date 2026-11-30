@@ -11,7 +11,7 @@ private struct Configuration: Decodable {
 
 private struct Command: Decodable {
     enum Operation: String, Decodable {
-        case submit, selectSpace, replaceSurface, observe, offers, activateOffer
+        case submit, selectSpace, replaceSurface, observe, offers, activateOffer, recoverRenderer, inspectDocument
         case newTab, openFrom, selectTab, focusSurface, splitTabs, unsplitTab, createSpace, removeSpace, moveTab, undoMove
         case current, openWindow, closeWindow, createFolder, updateFolder, removeFolder, setFolderOpen
         case setTabPlacement, pinTab, reorderTab, closeTab, setAgentAttention
@@ -22,6 +22,7 @@ private struct Command: Decodable {
     let spaceID: UUID?
     let observation: PageObservation?
     let surface: PageSurface?
+    let document: PageDocument?
     let capabilities: BrowserCapabilities?
     let offerContext: BrowserOfferContext?
     let offer: BrowserOffer?
@@ -53,6 +54,9 @@ private struct Command: Decodable {
             return model.selectSpace(spaceID)
         case .replaceSurface:
             return model.replaceSurface()
+        case .recoverRenderer:
+            guard let surface else { return nil }
+            return model.recoverRenderer(surface)
         case .observe:
             guard let observation else { return nil }
             return model.observe(observation)
@@ -114,7 +118,7 @@ private struct Command: Decodable {
         case .setAgentAttention:
             guard let tabID, let needed else { return nil }
             return model.setAgentAttention(tabID, needed: needed)
-        case .current, .openWindow, .closeWindow, .offers:
+        case .current, .openWindow, .closeWindow, .offers, .inspectDocument:
             return nil
         }
     }
@@ -164,6 +168,9 @@ private final class BrowserHandle {
         case .offers:
             guard let text = command.text, let surface = command.surface else { return false }
             update = session.offers(for: text, on: surface, capabilities: command.capabilities ?? .init(), in: id)
+        case .inspectDocument:
+            guard let document = command.document else { return false }
+            update = session.inspectDocument(document, in: id)
         default:
             update = session.perform(in: id, command.apply(to:))
         }

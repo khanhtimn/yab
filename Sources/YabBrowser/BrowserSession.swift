@@ -126,6 +126,10 @@ package struct BrowserSession {
         windows.first { $0.id == id }?.offers(for: text, on: surface, capabilities: capabilities)
     }
 
+    package func inspectDocument(_ document: PageDocument, in id: UUID) -> BrowserUpdate? {
+        windows.first { $0.id == id }?.inspectDocument(document)
+    }
+
     package mutating func openWindow(_ id: UUID, from sourceID: UUID? = nil) -> Bool {
         guard !privateOnly, !windows.contains(where: { $0.id == id }),
               let source = sourceID.map({ source in windows.first { $0.id == source } }) ?? windows.first else { return false }

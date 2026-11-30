@@ -4,6 +4,7 @@ param(
     [switch]$Spaces,
     [switch]$Session,
     [switch]$Private,
+    [switch]$Recovery,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2'
 )
 
@@ -14,6 +15,9 @@ if ($Session -and ($Engine -ne 'webview2' -or $VerifyField -or $Spaces)) {
 }
 if ($Private -and ($Session -or $Spaces -or $VerifyField)) {
     throw 'Run -Private by itself with either engine.'
+}
+if ($Recovery -and ($Session -or $Spaces -or $VerifyField -or $Private)) {
+    throw 'Run -Recovery by itself with either engine.'
 }
 $build = Join-Path $PSScriptRoot '../.build/windows'
 if (!$SkipBuild) { & "$PSScriptRoot/build.ps1" -Fixture -Engine $Engine }
@@ -132,6 +136,30 @@ public static class FixtureDesktop {
             graphics.CopyFromScreen(point.X, point.Y, 0, 0, sample.Size);
             var pixel = sample.GetPixel(0, 0);
             return pixel.R < 50 && pixel.G > 150 && pixel.B > 70 && pixel.B < 130;
+        }
+    }
+
+    public static bool DevToolsHasPainted(IntPtr window) {
+        const uint NoMoveSizeActivateOrOwnerZOrder = 0x0213;
+        SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, NoMoveSizeActivateOrOwnerZOrder);
+        var frame = Frame(window);
+        var width = frame.Right - frame.Left - 32;
+        var height = frame.Bottom - frame.Top - 80;
+        if (width <= 0 || height <= 0)
+            return false;
+        // Check the inspector's interior beyond native window chrome.
+        var point = new Point { X = frame.Left + 16 + width / 2, Y = frame.Top + 64 + height / 2 };
+        if (GetAncestor(WindowFromPoint(point), 2) != window)
+            return false;
+        using (var sample = new System.Drawing.Bitmap(width, height))
+        using (var graphics = System.Drawing.Graphics.FromImage(sample)) {
+            graphics.CopyFromScreen(frame.Left + 16, frame.Top + 64, 0, 0, sample.Size);
+            var colors = new System.Collections.Generic.HashSet<int>();
+            for (int y = 0; y < sample.Height; y += 4)
+                for (int x = 0; x < sample.Width; x += 4)
+                    if (colors.Add(sample.GetPixel(x, y).ToArgb()) && colors.Count > 24)
+                        return true;
+            return false;
         }
     }
 }
@@ -402,10 +430,64 @@ try {
     $env:YAB_WINDOWS_VERIFY_SPACES = if ($Spaces) { '1' } else { '0' }
     $env:YAB_WINDOWS_VERIFY_SESSION = if ($Session) { '1' } else { '0' }
     $env:YAB_WINDOWS_VERIFY_PRIVATE = if ($Private) { '1' } else { '0' }
+    $env:YAB_WINDOWS_VERIFY_RECOVERY = if ($Recovery) { '1' } else { '0' }
     $appDir = Split-Path $app -Parent
     $runtime = (Get-Content "$appDir/swift-runtime.txt" -Raw).Trim()
     $env:DOTNET_ROOT = (Get-Content "$appDir/dotnet-root.txt" -Raw).Trim()
     $env:Path = $runtime + ';' + (($env:Path -split ';' | Where-Object { $_ -notmatch '\\Swift\\Toolchains\\' }) -join ';')
+
+    if ($Recovery) {
+        $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
+        foreach ($stage in 'devtools-before', 'renderer-failed', 'renderer-recovered', 'devtools-after') {
+            if ($stage -like 'devtools-*') {
+                $null = Read-SessionStage "$stage-request"
+                $request = Get-Content "$evidence/$stage-request.ready"
+                $browser.Refresh()
+                $window = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]([long]$request[0]))
+                $field = Find-VisibleControl 'Address'
+                if ($stage -eq 'devtools-before') {
+                    Open-FixtureContext (Find-VisibleControl "Tab-$($request[1])")
+                    Invoke-NativeControl (Find-VisibleControl 'DeveloperToolsMenuItem')
+                } else {
+                    Focus-Address
+                    Send-FixtureKeys '^+i'
+                }
+            }
+            $handle = Wait-For $stage {
+                if (Test-Path "$evidence/$stage.ready") { Get-Content "$evidence/$stage.ready" }
+            }
+            $handle = [IntPtr]([long]$handle)
+            if ($stage -eq 'renderer-recovered') {
+                $paint = Get-Content "$evidence/renderer-recovered-paint.txt"
+                $null = Wait-For 'the recovered pane to paint' {
+                    [FixtureDesktop]::IsPagePainted($handle, [int]$paint[0], [int]$paint[1])
+                }
+            } elseif ($stage -like 'devtools-*') {
+                try {
+                    if ($Engine -eq 'webview2') {
+                        $bounds = [FixtureDesktop]::Frame($handle)
+                        [void][FixtureDesktop]::Click($handle, $bounds.Left + 32, $bounds.Top + 14)
+                    }
+                    $null = Wait-For "painted $stage" { [FixtureDesktop]::DevToolsHasPainted($handle) }
+                } catch {
+                    [FixtureDesktop]::DescribeWindows($handle) | Set-Content "$evidence/$stage-windows.txt"
+                    Save-Window $handle "$stage-unpainted"
+                    throw
+                }
+            }
+            Save-Window $handle $stage
+            New-Item -ItemType File "$evidence/$stage.continue" | Out-Null
+            if ($stage -eq 'renderer-failed') {
+                Click-Page 'renderer-reload'
+            }
+        }
+        $null = Wait-For 'renderer recovery' { Test-Path "$evidence/recovery-pass.txt" }
+        if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(15000) -or $browser.ExitCode -ne 0) {
+            throw 'The recovery fixture host did not close cleanly.'
+        }
+        Get-Content "$evidence/recovery-pass.txt"
+        return
+    }
 
     if ($Private) {
         foreach ($stage in 'private-seeded', 'private-pass') {

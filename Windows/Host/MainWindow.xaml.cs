@@ -16,6 +16,7 @@ public sealed partial class MainWindow : Window
     private readonly Queue<PageObservation> pendingLinks = new();
     private HashSet<Guid> privateSessions = [];
     private ILivePage? page;
+    private ILivePage? inspectionPage;
     private PageSurface? surface;
     private BrowserSnapshot? presented;
     private bool presenting;
@@ -55,6 +56,7 @@ public sealed partial class MainWindow : Window
         if (candidate == PageEngine.Cef)
             AppWindow.Closing += OnCefWindowClosing;
         InitializeAddressField();
+        RendererStateChanged += RenderRendererState;
         browser.Changed += OnOtherWindowChanged;
         Closed += (_, _) =>
         {
@@ -148,6 +150,7 @@ public sealed partial class MainWindow : Window
         foreach (var retired in pendingNavigations.Keys.Where(key => !retained.Contains(key)).ToArray())
             pendingNavigations.Remove(retired);
         presenting = true;
+        SelectInspectionPage(null);
         if (surface != selection.Surface)
             SetCommittedAddress(selection.Url);
         surface = selection.Surface;
@@ -218,6 +221,8 @@ public sealed partial class MainWindow : Window
                     engine.RetirePrivateSession(id);
                 privateSessions = retainedPrivateSessions;
                 SetControlsEnabled(true);
+                SelectInspectionPage(page);
+                RendererStateChanged?.Invoke();
                 if (sessionRefreshPending)
                     DispatcherQueue.TryEnqueue(RefreshSession);
                 if (pendingLinks.Count > 0)
@@ -261,9 +266,11 @@ public sealed partial class MainWindow : Window
             return;
         surface = key;
         page = pages.GetValueOrDefault(key);
+        SelectInspectionPage(page);
         presented = update.Snapshot;
         SetCommittedAddress(update.Selection.Url);
         RenderSpaceAndTabs(update.Snapshot);
+        RendererStateChanged?.Invoke();
     }
 
     private void FocusAddressFromPage(PageSurface key)
@@ -287,6 +294,7 @@ public sealed partial class MainWindow : Window
 
     private void DisposePages()
     {
+        SelectInspectionPage(null);
         foreach (var live in pages.Values)
             live.Dispose();
         pages.Clear();
@@ -327,14 +335,58 @@ public sealed partial class MainWindow : Window
     private BrowserUpdate Observe(PageObservation observation)
     {
         var update = browser.Observe(observation);
-        if (update.Accepted && observation.Kind == "completed" && observation.Url is not null)
+        if (!update.Accepted)
+            return update;
+
+        presented = update.Snapshot;
+        if (observation.Kind == "completed" && observation.Url is not null)
         {
-            presented = update.Snapshot;
             if (observation.Surface == surface && !editingAddress)
                 SetCommittedAddress(update.Selection.Url);
             RenderSpaceAndTabs(update.Snapshot);
         }
+        RendererStateChanged?.Invoke();
         return update;
+    }
+
+    internal event Action? RendererStateChanged;
+    internal BrowserSelection CurrentSelection => browser.ReadUpdate().Selection;
+
+    private void SelectInspectionPage(ILivePage? selected)
+    {
+        if (inspectionPage == selected)
+            return;
+        inspectionPage?.SetSelectedForInspection(false);
+        inspectionPage = selected;
+        selected?.SetSelectedForInspection(true);
+    }
+
+    internal async Task<bool> RecoverRendererAsync(PageSurface expected)
+    {
+        if (closed || presenting)
+            return false;
+        var update = browser.RecoverRenderer(expected);
+        if (!update.Accepted)
+            return false;
+        try
+        {
+            await ShowAsync(update);
+        }
+        catch
+        {
+            if (!closed)
+                Observe(new("rendererFailed", update.Selection.Surface, 0));
+            throw;
+        }
+        return !closed;
+    }
+
+    internal Task<bool> OpenDevToolsAsync(PageDocument expected)
+    {
+        if (closed || presenting || surface != expected.Surface || page is not { } current ||
+            !browser.InspectDocument(expected).Accepted)
+            return Task.FromResult(false);
+        return current.OpenDevToolsAsync(expected.NavigationID);
     }
 
 #if YAB_FIXTURE

@@ -3,6 +3,34 @@ import Testing
 import YabBrowser
 
 struct BrowserOffersTests {
+    @Test func developerToolsRanksFirstAndCapturesTheCommittedDocument() throws {
+        var browser = try #require(BrowserModel(spaces: [.init(id: WebsiteProfileMembership.defaultID, ownSignIns: false)]))
+        let surface = browser.selection.surface
+        let capabilities = BrowserCapabilities(canOpenDevTools: true)
+        let words = "developer tools"
+        let address = "https://example.net/inspect"
+        let blank = browser.offers(for: words, on: surface, capabilities: capabilities)
+        #expect(blank.field?.offers.map(\.kind) == [.search])
+
+        let started = browser.observe(.init(kind: .started, surface: surface, navigationID: 1))
+        #expect(started.accepted)
+        let committed = browser.observe(.init(kind: .completed, surface: surface, navigationID: 1,
+                                              url: address, title: "Developer Tools Guide"))
+        let document = try #require(committed.selection.document)
+        let field = try #require(browser.offers(for: words, on: surface, capabilities: capabilities).field)
+        #expect(field.offers.map(\.kind) == [.command, .history, .search])
+        let offer = try #require(field.offers.first)
+        #expect(offer.command?.id == .developerTools && offer.command?.shortcut == "Ctrl+Shift+I")
+        let accepted = browser.activateOffer(offer, from: field.context, text: words, on: surface, capabilities: capabilities)
+        #expect(accepted.commandEffect?.document == document)
+        #expect(!browser.activateOffer(offer, from: field.context, text: words, on: surface, capabilities: .init()).accepted)
+
+        _ = browser.observe(.init(kind: .started, surface: surface, navigationID: 2))
+        _ = browser.observe(.init(kind: .completed, surface: surface, navigationID: 2, url: address))
+        #expect(browser.selection.document != document)
+        #expect(!browser.activateOffer(offer, from: field.context, text: words, on: surface, capabilities: capabilities).accepted)
+    }
+
     @Test func privateActionsRankFirstAndFollowTheActiveTab() throws {
         var browser = try #require(BrowserModel(spaces: [.init(id: WebsiteProfileMembership.defaultID, ownSignIns: false)]))
         let regular = browser.selection.surface

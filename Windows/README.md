@@ -57,6 +57,15 @@ WebView2 uses an InPrivate controller for each private page, with one profile na
 
 The fixture drives the private tab menu and a real page link, checks cookies and local storage in regular and independent private sessions, probes the retired context after last close, and restarts with a mixed split on disk. The WebView2 run also opens and closes a private-only window through native shortcuts.
 
+## Renderer recovery and Developer Tools
+
+A failed pane offers **Reload Page**. The Address command or Ctrl+R from the native controls also recovers a selected failed page. Use **Developer Tools** from the selected tab's menu or Address, or Ctrl+Shift+I from the native controls, to inspect its committed document.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Recovery
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Recovery -Engine cef
+
+The fixture opens DevTools through the tab menu, confirms that changing tabs leaves the inspector on its original page, and triggers a renderer exit on the loopback page. It clicks the failed pane's Reload Page button, verifies the new document and private website storage, and opens DevTools on the replacement with Ctrl+Shift+I. The evidence includes the failed and recovered split, both painted inspector windows, and the rejected requests and observations from the retired surface.
+
 ## Compare the two engines
 
 Run on an unlocked desktop, one fixture at a time.
@@ -64,7 +73,7 @@ Run on an unlocked desktop, one fixture at a time.
     powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Engine webview2
     powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Engine cef
 
-The CEF build uses CMake 3.21 or newer. Set YAB_CMAKE to the executable path if CMake is outside PATH. The first build downloads the pinned stock CEF x64 minimal distribution and verifies its official checksum. CEF is available in the fixture build with a fresh profile and a loopback-only origin. This trial uses software rendering and has no CEF sandbox bootstrap.
+The CEF build uses CMake 3.21 or newer. Set YAB_CMAKE to the executable path if CMake is outside PATH. The first build downloads the pinned stock CEF x64 minimal distribution and verifies its official checksum. CEF is available in the fixture build with a fresh profile and a loopback-only origin. This trial uses software rendering with DirectComposition disabled so the separate DevTools window paints. The CEF sandbox bootstrap is out of scope for the fixture.
 
 Both runs start the same WinUI shell and local HTTP fixture. The verifier types an address, follows an in-page link, checks cookie and local storage across shared and independent website profiles, delivers a retired surface's completion after its replacement, and exercises Ctrl+L and Escape from a real webpage input. The runtime log records the actual version and hosting mode, the Swift libraries, and the named C ABI exports.
 

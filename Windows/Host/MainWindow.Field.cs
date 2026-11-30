@@ -61,6 +61,7 @@ public sealed partial class MainWindow
         AddFieldShortcut(VirtualKey.N, VirtualKeyModifiers.Control, "new window");
         AddFieldShortcut(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, "new private window");
         AddFieldShortcut(VirtualKey.W, VirtualKeyModifiers.Control, "close tab");
+        AddFieldShortcut(VirtualKey.I, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, "developer tools");
     }
 
     private void AddFieldShortcut(VirtualKey key, VirtualKeyModifiers modifiers, string command)
@@ -152,11 +153,12 @@ public sealed partial class MainWindow
     }
 
     private BrowserCapabilities FieldCapabilities(BrowserSelection selection) =>
-        new(AddressBox.IsEnabled && page is not null && selection.Url is not null,
+        new(AddressBox.IsEnabled && (selection.RendererFailed || page is not null && selection.Url is not null),
             AddressBox.IsEnabled,
             AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen,
             openWindow is not null,
-            openPrivateWindow is not null);
+            openPrivateWindow is not null,
+            CanInspect(selection));
 
     private BrowserFieldOffers? QueryField(string text)
     {
@@ -221,7 +223,13 @@ public sealed partial class MainWindow
         switch (update.CommandEffect)
         {
             case { ID: "reload" } effect when effect.Surface == surface:
-                page?.Reload();
+                if (update.Selection.RendererFailed)
+                    await RecoverFromControlAsync(effect.Surface);
+                else
+                    page?.Reload();
+                break;
+            case { ID: "developerTools", Document: PageDocument document } when document.Surface == surface:
+                await InspectFromControlAsync(document);
                 break;
             case { ID: "fullScreen", IsFullScreen: bool enter } effect when effect.Surface == surface:
                 SetFullScreen(enter);

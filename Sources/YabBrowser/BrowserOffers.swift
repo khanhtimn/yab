@@ -6,14 +6,16 @@ package struct BrowserCapabilities: Codable {
     package let isFullScreen: Bool
     package let canOpenWindow: Bool?
     package let canOpenPrivateWindow: Bool?
+    package let canOpenDevTools: Bool?
 
     package init(canReload: Bool = false, canFullScreen: Bool = false, isFullScreen: Bool = false,
-                 canOpenWindow: Bool = false, canOpenPrivateWindow: Bool = false) {
+                 canOpenWindow: Bool = false, canOpenPrivateWindow: Bool = false, canOpenDevTools: Bool = false) {
         self.canReload = canReload
         self.canFullScreen = canFullScreen
         self.isFullScreen = isFullScreen
         self.canOpenWindow = canOpenWindow
         self.canOpenPrivateWindow = canOpenPrivateWindow
+        self.canOpenDevTools = canOpenDevTools
     }
 }
 
@@ -46,7 +48,7 @@ package struct BrowserOffer: Codable, Equatable {
 }
 
 package enum BrowserCommandID: String, Codable, CaseIterable {
-    case reload, fullScreen
+    case reload, fullScreen, developerTools
     case newTab, newSpace, deleteSpace, moveToSpace, splitWith, closeSplit, undoMove
     case newWindow, pinTab, unpinTab, keepTab, unkeepTab
     case newPrivateWindow, newPrivateTab, newRelatedPrivateTab, closeTab
@@ -65,6 +67,7 @@ package struct BrowserCommandEffect: Codable {
     package let id: BrowserCommandID
     package let surface: PageSurface
     package let isFullScreen: Bool?
+    package let document: PageDocument?
 }
 
 extension BrowserCommandID {
@@ -83,6 +86,9 @@ extension BrowserCommandID {
         case .newPrivateWindow:
             guard capabilities.canOpenPrivateWindow == true else { return nil }
             return offer(matching: text, label: "New Private Window", aliases: ["open private window"], shortcut: "Ctrl+Shift+N")
+        case .developerTools:
+            guard capabilities.canOpenDevTools == true, tabCommands.contains(self) else { return nil }
+            return offer(matching: text, label: "Developer Tools", aliases: ["devtools", "inspect page"], shortcut: "Ctrl+Shift+I")
         default:
             guard tabCommands.contains(self) else { return nil }
             let (label, aliases, shortcut) = tabCommand
@@ -118,7 +124,8 @@ extension BrowserCommandID {
         case .newFolderInside: ("New Folder Inside", ["nested folder"], "")
         case .renameFolder: ("Rename Folder", ["change folder name"], "")
         case .removeFolder: ("Remove Folder, Keep Tabs", ["ungroup folder", "remove folder"], "")
-        case .reload, .fullScreen, .newWindow, .newPrivateWindow: preconditionFailure("Native commands have their own presentation.")
+        case .reload, .fullScreen, .newWindow, .newPrivateWindow, .developerTools:
+            preconditionFailure("Native commands have their own presentation.")
         }
     }
 

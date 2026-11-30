@@ -39,7 +39,9 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
             new(fixture.separateID, true, Name: "Separate"),
         ], origin, searchTemplate);
         window.Activate();
-        _ = fixture.RunAsync(window);
+        _ = Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_RECOVERY") == "1"
+            ? fixture.RunRecoveryAsync(window)
+            : fixture.RunAsync(window);
         return window;
     }
 

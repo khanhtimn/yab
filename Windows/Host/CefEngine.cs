@@ -73,6 +73,8 @@ internal sealed class CefPage(
     private nint handle;
     private bool disposed;
     private bool visible;
+    private ulong nextInspection;
+    private readonly Dictionary<ulong, TaskCompletionSource<bool>> inspections = new();
 #if YAB_FIXTURE
     private int nextScript;
     private readonly Dictionary<int, TaskCompletionSource<string>> scripts = new();
@@ -141,7 +143,8 @@ internal sealed class CefPage(
             case CefNative.Event.Ready:
 #if YAB_FIXTURE
                 FixtureProfile = detail!;
-                FixtureRuntime = $"CEF {text}; windowed Chrome-style child HWND in a page slot owned by the WinUI HWND; sandbox disabled, GPU disabled";
+                FixtureRuntime = $"CEF {text}; windowed Chrome-style child HWND in a page slot owned by the WinUI HWND; " +
+                                 $"sandbox, GPU, and DirectComposition disabled; browser id={value}, host pid={Environment.ProcessId}";
 #endif
                 ready.TrySetResult();
                 break;
@@ -156,6 +159,13 @@ internal sealed class CefPage(
                 break;
             case CefNative.Event.Completed:
                 observe(new("completed", selection.Surface, value, string.IsNullOrEmpty(text) ? null : text, detail));
+                break;
+            case CefNative.Event.RendererFailed:
+                observe(new("rendererFailed", selection.Surface, 0, FailureReason: text));
+                break;
+            case CefNative.Event.DevToolsResult:
+                if (inspections.Remove(value, out var inspection))
+                    inspection.TrySetResult(text == "opened");
                 break;
             case CefNative.Event.FocusAddress:
                 focusAddress();
@@ -206,6 +216,22 @@ internal sealed class CefPage(
             CefNative.Reload(handle);
     }
 
+    public void SetSelectedForInspection(bool selected)
+    {
+        if (handle != 0)
+            CefNative.SetSelectedForInspection(handle, selected ? 1 : 0);
+    }
+
+    public Task<bool> OpenDevToolsAsync(ulong navigationID)
+    {
+        var request = ++nextInspection;
+        if (handle == 0 || CefNative.OpenDevTools(handle, request, navigationID) == 0)
+            return Task.FromResult(false);
+        var result = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        inspections.Add(request, result);
+        return result.Task;
+    }
+
 #if YAB_FIXTURE
     public Task<string> ReadFixtureAsync(string script)
     {
@@ -218,6 +244,13 @@ internal sealed class CefPage(
             throw new InvalidOperationException("CEF refused the fixture's DevTools evaluation.");
         }
         return result.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    public void FailFixtureRenderer(PageDocument expected, string fixtureOrigin)
+    {
+        if (expected.Surface != selection.Surface || fixtureOrigin != origin || handle == 0 ||
+            CefNative.FailFixtureRenderer(handle, expected.NavigationID) == 0)
+            throw new InvalidOperationException("CEF refused the loopback fixture renderer failure request.");
     }
 #endif
 
@@ -232,6 +265,9 @@ internal sealed class CefPage(
             xamlRoot.Changed -= OnRootChanged;
         view.SizeChanged -= OnSizeChanged;
         appWindow.Changed -= OnWindowChanged;
+        foreach (var inspection in inspections.Values)
+            inspection.TrySetResult(false);
+        inspections.Clear();
 #if YAB_FIXTURE
         foreach (var script in scripts.Values)
             script.TrySetCanceled();
@@ -246,7 +282,11 @@ internal sealed class CefPage(
 internal static partial class CefNative
 {
     private const string Library = "YabCef";
-    internal enum Event { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused, OpenLink }
+    internal enum Event
+    {
+        Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused, OpenLink,
+        RendererFailed, DevToolsResult
+    }
 
     [LibraryImport(Library, EntryPoint = "yab_cef_initialize", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int Initialize(string dataRoot, string processPath);
@@ -269,7 +309,13 @@ internal static partial class CefNative
     internal static partial void Focus(nint page);
     [LibraryImport(Library, EntryPoint = "yab_cef_reload")]
     internal static partial void Reload(nint page);
+    [LibraryImport(Library, EntryPoint = "yab_cef_set_selected_for_inspection")]
+    internal static partial void SetSelectedForInspection(nint page, int selected);
+    [LibraryImport(Library, EntryPoint = "yab_cef_open_devtools")]
+    internal static partial int OpenDevTools(nint page, ulong request, ulong document);
 #if YAB_FIXTURE
+    [LibraryImport(Library, EntryPoint = "yab_cef_fail_fixture_renderer")]
+    internal static partial int FailFixtureRenderer(nint page, ulong document);
     [LibraryImport(Library, EntryPoint = "yab_cef_evaluate", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int Evaluate(nint page, int id, string script);
 #endif

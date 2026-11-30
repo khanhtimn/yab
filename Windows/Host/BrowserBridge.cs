@@ -5,8 +5,10 @@ namespace YabWindows;
 
 internal sealed record SpaceMembership(Guid ID, bool OwnSignIns, Guid? SignInWith = null, string? Name = null);
 internal sealed record PageSurface(Guid TabID, ulong Generation);
+internal sealed record PageDocument(PageSurface Surface, ulong NavigationID);
 internal sealed record BrowserSelection(Guid WindowID, Guid SpaceID, Guid ProfileID, PageSurface Surface, string? Url,
-                                        string? Title, Guid? PrivateSessionID = null);
+                                        string? Title, Guid? PrivateSessionID = null, bool RendererFailed = false,
+                                        PageDocument? Document = null);
 internal sealed record BrowserSnapshot(Guid ActiveSpaceID, BrowserRow[] Rows, PageSurface[] VisibleSurfaces, bool CanUndoMove);
 internal sealed record BrowserRow(Guid ID, string Name, Guid ProfileID, BrowserTab[] Tabs, Guid? SelectedTabID,
                                   BrowserSplit[] Splits, BrowserFolder[] Folders);
@@ -15,7 +17,8 @@ internal enum BrowserTabPrivacy { Regular, Private, Agent }
 internal sealed record BrowserFolder(Guid ID, string Name, Guid? ParentID, bool Open, string? CustomMark, string? Color);
 internal sealed record BrowserTab(PageSurface Surface, string? Url, string? Title, BrowserTabPlacement Placement,
                                   BrowserTabPrivacy Privacy, bool CanPlace, Guid? MirrorID, Guid? FolderID, string? Pin,
-                                  string? Name, string? CustomMark, string? Home, string? HomeTitle, Guid? PrivateSessionID = null);
+                                  string? Name, string? CustomMark, string? Home, string? HomeTitle, Guid? PrivateSessionID = null,
+                                  bool RendererFailed = false);
 internal sealed record BrowserSplit(Guid ID, Guid FirstTabID, Guid SecondTabID, double Share)
 {
     public bool Contains(Guid tabID) => FirstTabID == tabID || SecondTabID == tabID;
@@ -25,14 +28,16 @@ internal sealed record BrowserUpdate(BrowserSelection Selection, BrowserSnapshot
                                      string? NavigateTo, bool Accepted,
                                      BrowserFieldOffers? Field = null, BrowserCommandEffect? CommandEffect = null,
                                      ulong SessionRevision = 0);
-internal sealed record PageObservation(string Kind, PageSurface Surface, ulong NavigationID, string? Url = null, string? Title = null);
+internal sealed record PageObservation(string Kind, PageSurface Surface, ulong NavigationID, string? Url = null,
+                                       string? Title = null, string? FailureReason = null);
 internal sealed record BrowserCapabilities(bool CanReload = false, bool CanFullScreen = false, bool IsFullScreen = false,
-                                           bool CanOpenWindow = false, bool CanOpenPrivateWindow = false);
+                                           bool CanOpenWindow = false, bool CanOpenPrivateWindow = false,
+                                           bool CanOpenDevTools = false);
 internal sealed record BrowserOfferContext(string Text, PageSurface Surface, ulong? NavigationID, bool IsNavigating);
 internal sealed record BrowserFieldOffers(BrowserOfferContext Context, BrowserOffer[] Offers);
 internal sealed record BrowserOffer(string Kind, string Label, string? Url, BrowserCommandOffer? Command);
 internal sealed record BrowserCommandOffer(string ID, string[] Aliases, string Shortcut, bool ExactMatch, bool? IsOn);
-internal sealed record BrowserCommandEffect(string ID, PageSurface Surface, bool? IsFullScreen);
+internal sealed record BrowserCommandEffect(string ID, PageSurface Surface, bool? IsFullScreen, PageDocument? Document = null);
 
 // Each window routes commands through the session on the application's UI thread.
 internal sealed partial class BrowserBridge : IDisposable
@@ -69,6 +74,9 @@ internal sealed partial class BrowserBridge : IDisposable
     internal BrowserUpdate Submit(string text) => Apply(new { operation = "submit", text });
     internal BrowserUpdate SelectSpace(Guid spaceID) => Apply(new { operation = "selectSpace", spaceID });
     internal BrowserUpdate ReplaceSurface() => Apply(new { operation = "replaceSurface" });
+    internal BrowserUpdate RecoverRenderer(PageSurface surface) => Apply(new { operation = "recoverRenderer", surface });
+    internal BrowserUpdate InspectDocument(PageDocument document) =>
+        session.Invoke(windowID, new { operation = "inspectDocument", document }, storeChange: false);
     internal BrowserUpdate Observe(PageObservation observation) => Apply(new { operation = "observe", observation });
     internal BrowserUpdate NewTab() => Apply(new { operation = "newTab" });
     internal BrowserUpdate NewPrivateTab(string? text = null) => Apply(new { operation = "newTab", privacy = "private", text });

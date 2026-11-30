@@ -3,6 +3,38 @@ import Testing
 import YabBrowser
 
 struct BrowserModelTests {
+    @Test func rendererRecoveryKeepsThePrivateTabAndRejectsItsRetiredDocument() throws {
+        var browser = try #require(BrowserModel(spaces: [
+            WebsiteProfileMembership(id: WebsiteProfileMembership.defaultID, ownSignIns: false),
+        ]))
+        let address = "http://127.0.0.1:8765/current"
+        let original = browser.newTab(text: address, privacy: .private).selection
+        let surface = original.surface
+        _ = browser.observe(.init(kind: .started, surface: surface, navigationID: 1, url: address))
+        let committed = browser.observe(.init(kind: .completed, surface: surface, navigationID: 1, url: address))
+        let document = try #require(committed.selection.document)
+        #expect(browser.inspectDocument(document).accepted)
+        #expect(!browser.recoverRenderer(surface).accepted)
+
+        _ = browser.observe(.init(kind: .started, surface: surface, navigationID: 2, url: address + "/pending"))
+        let failure = browser.observe(.init(kind: .rendererFailed, surface: surface, navigationID: 0))
+        #expect(failure.accepted)
+        #expect(failure.selection.rendererFailed)
+        #expect(failure.selection.document == nil)
+        #expect(!browser.observe(.init(kind: .completed, surface: surface, navigationID: 2, url: address + "/pending")).accepted)
+        #expect(!browser.inspectDocument(document).accepted)
+
+        let recovered = browser.recoverRenderer(surface)
+        #expect(recovered.accepted)
+        #expect(!recovered.selection.rendererFailed)
+        #expect(recovered.selection.profileID == original.profileID)
+        #expect(recovered.selection.privateSessionID == original.privateSessionID)
+        #expect(recovered.selection.surface.tabID == surface.tabID)
+        #expect(recovered.selection.surface != surface)
+        #expect(recovered.navigateTo == address)
+        #expect(!browser.observe(.init(kind: .rendererFailed, surface: surface, navigationID: 0)).accepted)
+    }
+
     @Test func spacesWithSeparateTabsCanUseAnExistingWebsiteProfile() throws {
         let work = UUID()
         let shared = UUID()

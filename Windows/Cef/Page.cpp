@@ -13,7 +13,10 @@
 #include <map>
 
 namespace {
-enum class Event : int { Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused, OpenLink };
+enum class Event : int {
+    Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused, OpenLink,
+    RendererFailed, DevToolsResult
+};
 using Callback = void (*)(uint64_t page, Event event, uint64_t id, const wchar_t* text, const wchar_t* title);
 std::atomic<int> openPages = 0;
 std::atomic<int> retiringContexts = 0;
@@ -61,12 +64,18 @@ public:
         if (processType.empty()) {
             commandLine->AppendSwitch("disable-background-networking");
             commandLine->AppendSwitch("disable-gpu");
+            commandLine->AppendSwitch("disable-direct-composition");
             commandLine->AppendSwitch("no-first-run");
         }
     }
 
 private:
     IMPLEMENT_REFCOUNTING(FixtureApp);
+};
+
+class DevToolsClient final : public CefClient {
+private:
+    IMPLEMENT_REFCOUNTING(DevToolsClient);
 };
 
 class Page final : public CefClient, public CefLifeSpanHandler, public CefLoadHandler,
@@ -104,10 +113,16 @@ public:
     CefRefPtr<CefFocusHandler> GetFocusHandler() override { return this; }
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
 
-    bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
+    bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
                         bool, bool) override {
         auto url = request->GetURL();
-        return url != L"about:blank" && Origin(url) != origin_;
+        if (rendererFailed_ || (url != L"about:blank" && Origin(url) != origin_))
+            return true;
+        if (frame->IsMain()) {
+            hasDocument_ = false;
+            url_.clear();
+        }
+        return false;
     }
 
     CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
@@ -129,6 +144,11 @@ public:
         return true;
     }
 
+    void OnBeforeDevToolsPopup(CefRefPtr<CefBrowser>, CefWindowInfo&, CefRefPtr<CefClient>& client,
+                               CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
+        client = new DevToolsClient;
+    }
+
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
         browser_ = browser;
         auto host = browser->GetHost();
@@ -147,7 +167,7 @@ public:
         }
         Resize(bounds_);
         devTools_ = host->AddDevToolsMessageObserver(this);
-        Emit(Event::Ready, 0, cef_version_full(), host->GetRequestContext()->GetCachePath());
+        Emit(Event::Ready, browser->GetIdentifier(), cef_version_full(), host->GetRequestContext()->GetCachePath());
     }
 
     void OnBeforeClose(CefRefPtr<CefBrowser>) override {
@@ -166,7 +186,7 @@ public:
     }
 
     void OnLoadStart(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, TransitionType) override {
-        if (!frame->IsMain() || frame->GetURL() == L"about:blank")
+        if (rendererFailed_ || !frame->IsMain() || frame->GetURL() == L"about:blank")
             return;
         frame_ = frame->GetIdentifier();
         url_ = frame->GetURL();
@@ -194,6 +214,18 @@ public:
             Emit(Event::Completed, navigation_);
             url_.clear();
         }
+    }
+
+    void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser, TerminationStatus status,
+                                   int errorCode, const CefString&) override {
+        if (closing_ || rendererFailed_)
+            return;
+        rendererFailed_ = true;
+        hasDocument_ = false;
+        url_.clear();
+        browser->GetHost()->CloseDevTools();
+        Emit(Event::RendererFailed, 0, L"OnRenderProcessTerminated, status=" + std::to_wstring(status) +
+             L", exit=" + std::to_wstring(errorCode));
     }
 
     void OnGotFocus(CefRefPtr<CefBrowser>) override { Emit(Event::PageFocused); }
@@ -238,13 +270,37 @@ public:
     }
 
     void Navigate(std::wstring url) {
-        if (browser_)
+        if (browser_ && !rendererFailed_) {
+            hasDocument_ = false;
+            url_.clear();
             browser_->GetMainFrame()->LoadURL(url);
+        }
     }
 
     void Reload() {
-        if (browser_)
+        if (browser_ && !rendererFailed_) {
+            hasDocument_ = false;
+            url_.clear();
             browser_->Reload();
+        }
+    }
+
+    void SetSelectedForInspection(bool selected) { selectedForInspection_ = selected; }
+
+    void OpenDevTools(uint64_t request, uint64_t document) {
+        if (!browser_ || closing_ || !hasDocument_ || document != navigation_ || !selectedForInspection_) {
+            Emit(Event::DevToolsResult, request);
+            return;
+        }
+        auto host = browser_->GetHost();
+        host->ShowDevTools({}, new DevToolsClient, {}, {});
+        Emit(Event::DevToolsResult, request, host->HasDevTools() ? L"opened" : L"");
+    }
+
+    void FailFixtureRenderer(uint64_t document) {
+        if (browser_ && !closing_ && hasDocument_ && document == navigation_ && selectedForInspection_ &&
+            Origin(browser_->GetMainFrame()->GetURL()) == origin_)
+            browser_->GetHost()->ExecuteDevToolsMethod(0, "Page.crash", nullptr);
     }
 
     void Focus() {
@@ -258,6 +314,7 @@ public:
         closing_ = true;
         if (browser_) {
             ShowWindow(slot_, SW_HIDE);
+            browser_->GetHost()->CloseDevTools();
             browser_->GetHost()->CloseBrowser(true);
         }
     }
@@ -298,7 +355,9 @@ private:
     uint64_t navigation_ = 0;
     bool private_ = false;
     bool hasDocument_ = false;
+    bool rendererFailed_ = false;
     bool closing_ = false;
+    std::atomic<bool> selectedForInspection_ = false;
     IMPLEMENT_REFCOUNTING(Page);
 };
 }  // namespace
@@ -356,6 +415,19 @@ EXPORT void yab_cef_focus(Page* page) {
 
 EXPORT void yab_cef_reload(Page* page) {
     CefPostTask(TID_UI, base::BindOnce(&Page::Reload, CefRefPtr<Page>(page)));
+}
+
+EXPORT void yab_cef_set_selected_for_inspection(Page* page, int selected) {
+    page->SetSelectedForInspection(selected != 0);
+}
+
+EXPORT int yab_cef_open_devtools(Page* page, uint64_t request, uint64_t document) {
+    return CefPostTask(TID_UI, base::BindOnce(&Page::OpenDevTools, CefRefPtr<Page>(page), request, document));
+}
+
+// YabCef is built for the loopback fixture only.
+EXPORT int yab_cef_fail_fixture_renderer(Page* page, uint64_t document) {
+    return CefPostTask(TID_UI, base::BindOnce(&Page::FailFixtureRenderer, CefRefPtr<Page>(page), document));
 }
 EXPORT int yab_cef_evaluate(Page* page, int id, const wchar_t* script) {
     return CefPostTask(TID_UI, base::BindOnce(&Page::Evaluate, CefRefPtr<Page>(page), id, std::wstring(script)));

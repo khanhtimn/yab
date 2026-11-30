@@ -188,6 +188,14 @@ public sealed partial class MainWindow
             {
                 if (menu.Items.Count > 0)
                     menu.Items.Add(new MenuFlyoutSeparator());
+                var selection = CurrentSelection;
+                var document = selection.Surface == tab.Surface ? selection.Document : null;
+                var inspect = SessionMenuItem("Developer Tools",
+                    () => document is null ? Task.CompletedTask : InspectFromControlAsync(document));
+                inspect.KeyboardAcceleratorTextOverride = "Ctrl+Shift+I";
+                inspect.IsEnabled = document is not null && CanInspect(selection);
+                AutomationProperties.SetAutomationId(inspect, "DeveloperToolsMenuItem");
+                menu.Items.Add(inspect);
                 var closeTab = SessionMenuItem("Close Tab", () => CloseTabAsync(tabID));
                 closeTab.KeyboardAcceleratorTextOverride = "Ctrl+W";
                 menu.Items.Add(closeTab);

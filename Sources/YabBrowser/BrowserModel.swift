@@ -5,6 +5,11 @@ package struct PageSurface: Codable, Equatable {
     package let generation: UInt64
 }
 
+package struct PageDocument: Codable, Equatable {
+    package let surface: PageSurface
+    package let navigationID: UInt64
+}
+
 package struct BrowserSelection: Codable, Equatable {
     package let windowID: UUID
     package let spaceID: UUID
@@ -13,6 +18,8 @@ package struct BrowserSelection: Codable, Equatable {
     package let surface: PageSurface
     package let url: String?
     package let title: String?
+    package let rendererFailed: Bool
+    package let document: PageDocument?
 }
 
 package struct BrowserUpdate: Encodable {
@@ -58,6 +65,7 @@ package struct BrowserTab: Encodable {
     package let customMark: String?
     package let home: String?
     package let homeTitle: String?
+    package let rendererFailed: Bool
 }
 
 package struct BrowserSplit: Codable, Equatable {
@@ -80,7 +88,7 @@ package struct BrowserNavigation: Encodable {
 }
 
 package struct PageObservation: Codable {
-    package enum Kind: String, Codable { case started, completed, openLink }
+    package enum Kind: String, Codable { case started, completed, openLink, rendererFailed }
 
     let kind: Kind
     let surface: PageSurface
@@ -106,6 +114,7 @@ package struct BrowserModel {
         var lastNavigation: UInt64?
         var documentNavigation: UInt64?
         var navigating = false
+        var rendererFailed = false
         var requestedURL: String?
         var loadingURL: String?
         var privacy: BrowserTabPrivacy = .regular
@@ -114,13 +123,18 @@ package struct BrowserModel {
         var details = BrowserTabPlacementDetails()
 
         var id: UUID { surface.tabID }
+        var document: PageDocument? {
+            guard !rendererFailed, requestedURL == nil, let documentNavigation else { return nil }
+            return PageDocument(surface: surface, navigationID: documentNavigation)
+        }
         var addressToCarry: String? { requestedURL ?? loadingURL ?? url }
         var canPlace: Bool { privacy == .regular && url.map(SavedBrowserTab.writes) == true }
         var snapshot: BrowserTab {
             BrowserTab(surface: surface, url: url, title: title, placement: details.placement, privacy: privacy,
                        privateSessionID: privateSessionID,
                        canPlace: canPlace, mirrorID: details.mirrorID, folderID: details.folderID, pin: details.pin, name: details.name,
-                       customMark: details.customMark, home: details.home, homeTitle: details.homeTitle)
+                       customMark: details.customMark, home: details.home, homeTitle: details.homeTitle,
+                       rendererFailed: rendererFailed)
         }
         var navigation: BrowserNavigation? { addressToCarry.map { BrowserNavigation(surface: surface, url: $0) } }
 
@@ -278,7 +292,8 @@ package struct BrowserModel {
         return BrowserSelection(windowID: windowID, spaceID: row.id, profileID: row.profileID,
                                 privateSessionID: tab?.privateSessionID,
                                 surface: tab?.surface ?? PageSurface(tabID: row.id, generation: 0),
-                                url: tab?.url, title: tab?.title)
+                                url: tab?.url, title: tab?.title, rendererFailed: tab?.rendererFailed ?? false,
+                                document: tab?.document)
     }
 
     private var visibleSurfaces: [PageSurface] {
@@ -318,7 +333,7 @@ package struct BrowserModel {
     package mutating func openFrom(_ source: PageSurface, url: String? = nil, navigationID: UInt64? = nil) -> BrowserUpdate {
         guard let tab = rows[active].tabs.first(where: { $0.surface == source }),
               let session = tab.privateSessionID,
-              navigationID.map({ $0 == tab.documentNavigation && !tab.navigating }) ?? true else { return update(accepted: false) }
+              navigationID.map({ $0 == tab.document?.navigationID }) ?? true else { return update(accepted: false) }
         var address: URL?
         if let url {
             guard let target = URL(string: url), ["http", "https"].contains(target.scheme?.lowercased()),
@@ -474,8 +489,19 @@ package struct BrowserModel {
         tab.lastNavigation = nil
         tab.documentNavigation = nil
         tab.navigating = false
+        tab.rendererFailed = false
         rows[active].tabs[index] = tab
         return update(navigations: [tab.navigation].compactMap { $0 })
+    }
+
+    package mutating func recoverRenderer(_ surface: PageSurface) -> BrowserUpdate {
+        let current = selection
+        guard current.surface == surface, current.rendererFailed else { return update(accepted: false) }
+        return replaceSurface()
+    }
+
+    package func inspectDocument(_ document: PageDocument) -> BrowserUpdate {
+        update(accepted: selection.document == document)
     }
 
     package mutating func submit(_ typed: String) -> BrowserUpdate {
@@ -491,7 +517,9 @@ package struct BrowserModel {
     private mutating func navigate(to url: String?) -> BrowserUpdate {
         guard let url else { return update() }
         if rows[active].selectedTabID == nil { _ = newTab() }
-        guard let index = rows[active].selectedIndex else { return update(accepted: false) }
+        guard let index = rows[active].selectedIndex, !rows[active].tabs[index].rendererFailed else {
+            return update(accepted: false)
+        }
         rows[active].tabs[index].isInitialBlank = false
         rows[active].tabs[index].requestedURL = url
         return update(navigations: [BrowserNavigation(surface: rows[active].tabs[index].surface, url: url)])
@@ -511,7 +539,8 @@ package struct BrowserModel {
         }
         if let command = current.command {
             let effect = BrowserCommandEffect(id: command.id, surface: surface,
-                                              isFullScreen: command.id == .fullScreen ? command.isOn.map { !$0 } : nil)
+                                              isFullScreen: command.id == .fullScreen ? command.isOn.map { !$0 } : nil,
+                                              document: command.id == .developerTools ? selection.document : nil)
             return update(commandEffect: effect)
         }
         return navigate(to: current.url)
@@ -560,6 +589,7 @@ package struct BrowserModel {
         if rows.count > 1 { commands.insert(.deleteSpace) }
         if lastMove != nil { commands.insert(.undoMove) }
         if let tab = row.selectedTab {
+            if selection.document != nil { commands.insert(.developerTools) }
             commands.insert(.closeTab)
             if tab.privacy == .private { commands.insert(.newRelatedPrivateTab) }
             let selected = tab.id
@@ -606,6 +636,7 @@ package struct BrowserModel {
     }
 
     private static func apply(_ event: PageObservation, to tab: inout Tab) -> Bool {
+        guard !tab.rendererFailed else { return false }
         switch event.kind {
         case .started:
             if let lastNavigation = tab.lastNavigation, event.navigationID <= lastNavigation {
@@ -629,6 +660,12 @@ package struct BrowserModel {
                 tab.url = url
                 tab.title = event.title
             }
+        case .rendererFailed:
+            tab.rendererFailed = true
+            tab.requestedURL = tab.url ?? tab.addressToCarry
+            tab.loadingURL = nil
+            tab.documentNavigation = nil
+            tab.navigating = false
         case .openLink:
             return false
         }
