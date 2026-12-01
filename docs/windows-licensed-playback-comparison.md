@@ -1,18 +1,20 @@
 # Windows licensed playback comparison
 
-WebView2 decoded a public Widevine sample with video and audio. A signed-in Apple TV episode attempt in the same host produced neither visible video nor audible audio. Stock CEF decoded the clear control and rejected both public encrypted samples. [Issue #20](https://github.com/khanhtimn/yab/issues/20)
+Signed-in Apple TV episode playback produced neither visible video nor audible audio in either candidate. WebView2 decoded a public Widevine sample with video and audio. Stock CEF decoded the clear control and rejected both public encrypted samples. [Issue #20](https://github.com/khanhtimn/yab/issues/20)
 
 ## Streaming services
 
-The Windows 11 x64 test host reached the public sites in fresh profiles. The sandboxed CEF probes confirmed a committed document on each requested service origin. Signed-in playback in CEF remains unverified for all three services.
+The Windows 11 x64 test host reached the public sites in fresh profiles. The tester signed into Apple TV and attempted an episode in each candidate.
 
-| Service | WebView2 composition 158.0.4370.45 |
-| --- | --- |
-| Netflix | Loaded the Vietnam landing page. An entitled login was unavailable for playback testing. |
-| Disney+ | Displayed “Sorry, Disney+ is not available in your region.” |
-| Apple TV | The tester signed in and started an episode. They saw no video and heard no audio. |
+| Service | WebView2 composition 158.0.4370.45 | Stock CEF 158.0.6, sandboxed Chrome-style child |
+| --- | --- | --- |
+| Netflix | Loaded the Vietnam landing page. An entitled login was unavailable for playback testing. | Reached the public service origin. An entitled login was unavailable. |
+| Disney+ | Displayed “Sorry, Disney+ is not available in your region.” | Reached the public service origin. Licensed playback remains unverified. |
+| Apple TV | The tester saw no video and heard no audio. | The tester saw no video and heard no audio. |
 
-The Apple TV observer captured an initial video element and one active sample. At the active sample the media element had attached keys, reported 1.10 seconds of media time, and counted eight decoded video frames and 403 decoded audio bytes. WebView2 never reported document audio. The observer captured no media element error or key-system identifier, and the decoder counters provide no evidence of sustained video presentation or audible playback.
+In WebView2, the Apple TV observer captured an initial video element and one active sample. At the active sample the media element had attached keys, reported 1.10 seconds of media time, and counted eight decoded video frames and 403 decoded audio bytes. WebView2 never reported document audio.
+
+In CEF, the observer collected 117 samples on the Apple TV origin and found no media element in the document or its same-origin frames. The observer recorded no media error or key-system identifier in either trial. The playback failure is confirmed by the tester, and the cause remains unknown.
 
 ## Public media
 
