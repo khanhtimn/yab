@@ -15,6 +15,9 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+#if YAB_CEF_STORE_TRIAL
+        windows.Add(CefStoreTrial.Launch());
+#else
 #if YAB_FIXTURE
         if (BrowserSessionFixture.Launch() is { } sessionWindows)
         {
@@ -28,6 +31,7 @@ public partial class App : Application
         }
 #endif
         RestoreRegularWindows();
+#endif
     }
 
     private void RestoreRegularWindows()

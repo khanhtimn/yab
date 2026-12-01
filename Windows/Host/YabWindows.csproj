@@ -20,6 +20,9 @@
   <PropertyGroup Condition="'$(YabFixture)' == 'true'">
     <DefineConstants>$(DefineConstants);YAB_FIXTURE</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(YabCefStoreTrial)' == 'true'">
+    <DefineConstants>$(DefineConstants);YAB_CEF_STORE_TRIAL</DefineConstants>
+  </PropertyGroup>
   <ItemGroup Condition="'$(YabFixture)' == 'true'">
     <Compile Include="../Tests/BrowserFixture.cs" Link="BrowserFixture.cs" />
     <Compile Include="../Tests/BrowserMoveFixture.cs" Link="BrowserMoveFixture.cs" />

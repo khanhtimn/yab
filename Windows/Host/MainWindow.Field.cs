@@ -193,6 +193,13 @@ public sealed partial class MainWindow
         }
 
         var text = AddressBox.Text;
+#if YAB_CEF_STORE_TRIAL
+        if (CefStoreTrial.TryNavigateExtensions(page, text))
+        {
+            CloseOffers();
+            return;
+        }
+#endif
         if (!RunExactCommand(text))
             ApplyFieldUpdate(browser.Submit(text));
     }

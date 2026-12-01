@@ -1,12 +1,17 @@
 param(
     [switch]$Test,
     [switch]$Fixture,
+    [switch]$CefStoreTrial,
     [switch]$Run,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2',
     [string]$SwiftVersion = '6.4.3'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CefStoreTrial) {
+    $Fixture = $true
+    $Engine = 'cef'
+}
 if ($Engine -eq 'cef' -and !$Fixture) {
     throw 'Use Windows/verify.ps1 -Engine cef to run the loopback-only CEF trial.'
 }
@@ -55,18 +60,26 @@ $dotnet = (Get-Command dotnet.exe -ErrorAction SilentlyContinue).Source
 if (!$dotnet) { $dotnet = Join-Path $env:LOCALAPPDATA 'Microsoft/dotnet/dotnet.exe' }
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $fixtureValue = if ($Fixture) { 'true' } else { 'false' }
-$appDir = Join-Path $build $(if ($Fixture) { 'fixture-host' } else { 'host' })
-& $dotnet build "$PSScriptRoot/Host/YabWindows.csproj" -r win-x64 -o $appDir --artifacts-path "$appDir/artifacts" "-p:YabFixture=$fixtureValue"
+$appDir = Join-Path $build $(if ($CefStoreTrial) { 'cef-store-host' } elseif ($Fixture) { 'fixture-host' } else { 'host' })
+$storeProperties = if ($CefStoreTrial) { @('-p:YabCefStoreTrial=true', '-p:UseAppHost=false') } else { @() }
+& $dotnet build "$PSScriptRoot/Host/YabWindows.csproj" -r win-x64 -o $appDir --artifacts-path "$appDir/artifacts" "-p:YabFixture=$fixtureValue" @storeProperties
 if ($LASTEXITCODE -ne 0) { throw "WinUI build failed ($LASTEXITCODE)." }
 Copy-Item -LiteralPath $bridge -Destination $appDir -Force
 Set-Content -LiteralPath "$appDir/swift-runtime.txt" -Value $runtime -Encoding UTF8
 Set-Content -LiteralPath "$appDir/dotnet-root.txt" -Value (Split-Path -Parent $dotnet) -Encoding UTF8
 if ($Engine -eq 'cef') {
-    & "$PSScriptRoot/Cef/build.ps1" -BuildRoot $build -AppDir $appDir
+    & "$PSScriptRoot/Cef/build.ps1" -BuildRoot $build -AppDir $appDir -StoreTrial:$CefStoreTrial
 }
 Write-Output "Windows host $appDir"
 if ($Run) {
     $env:DOTNET_ROOT = Split-Path -Parent $dotnet
     $env:Path = "$runtime;$env:Path"
-    Start-Process -FilePath "$appDir/YabWindows.exe" -WorkingDirectory $appDir
+    $executable = 'YabWindows.exe'
+    if ($CefStoreTrial) {
+        $executable = 'YabCef.exe'
+        $env:YAB_CEF_STORE_ROOT = Join-Path $build "cef-store-$([Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory $env:YAB_CEF_STORE_ROOT | Out-Null
+        Write-Output "CEF Store trial evidence $env:YAB_CEF_STORE_ROOT"
+    }
+    Start-Process -FilePath "$appDir/$executable" -WorkingDirectory $appDir
 }

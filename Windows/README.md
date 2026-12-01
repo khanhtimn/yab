@@ -108,6 +108,24 @@ CEF's Chrome-style browser has a windowed child HWND inside a borderless slot ow
 
 On Mac, run the normal Yab Dev build and the AddressTests, IDNTests, BrowserModelTests, FieldAddressSearchTests, and SpaceProfileTests suites.
 
+## Sandboxed CEF Store trial
+
+The opt-in Store build stages stock CEF `bootstrap.exe` as `YabCef.exe` under `.build/windows/cef-store-host`. The bootstrap supplies sandbox information to both CEF entry points. The browser process runs the existing WinUI shell in the same process and renders into its existing Chrome-style child HWND. Use the ordinary loopback verifier for the unsandboxed fixture.
+
+```powershell
+.\Windows\build.ps1 -CefStoreTrial
+.\Windows\Tests\cef-store.test.ps1
+.\Windows\Tests\cef-store.test.ps1 -StoreUrl 'https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh'
+```
+
+The probe runs on an isolated Windows desktop and sends no input. It requires the bootstrap to reject `--no-sandbox`, verifies the WinUI ownership of the child HWND, and queries a renderer's Windows integrity token before requesting the optional Store URL. The run prints an evidence directory with `runtime.txt`, `renderer.txt`, and `store.txt` when requested.
+
+On Windows 11 x64 build 26300, CEF 158.0.6 rendered `chrome://extensions/` and the uBlock Origin Lite listing. The renderer ran at untrusted integrity (`S-1-16-0`). The listing exposed `chrome.webstorePrivate.beginInstallWithManifest3`. The probe left the profile without the test extension installed.
+
+On the Chrome-style child, `CanExecuteChromeCommand` returned `false` for `IDC_MANAGE_EXTENSIONS`, `IDC_EXTENSIONS_SUBMENU`, and `IDC_EXTENSIONS_SUBMENU_VISIT_CHROME_WEB_STORE` at creation. Direct navigation reaches both the Store and the management page. The child provides no verified way to open the extension action or anchor its popup. [Issue #19](https://github.com/khanhtimn/yab/issues/19)
+
+Run `./Windows/build.ps1 -CefStoreTrial -Run` to start an interactive trial with a fresh profile. Paste the signed item's HTTPS Store URL into Address. Use `chrome://extensions/` in Address to open management in the current Space's website profile. The next proof is to refuse and accept the real Store consent dialog in this host, check its window ownership, then try enable, disable, and removal. An action or popup test needs a supported invocation path in the same child before it can count as evidence for this host.
+
 ## Swift ABI
 
 The C header describes the version and buffer ownership. Create takes UTF-8 JSON with `windowID`, optional `spaces`, and optional `searchTemplate`. Each Space has an `id`, `ownSignIns`, and optional `signInWith`. Omit `spaces` to use the default Space. Omit `searchTemplate` to use Google. An invalid template disables search for the model. `yab_browser_session_read_v1` copies a versioned logical snapshot. Pass that object in `session` to restore it on create. Commands can target a window via a `{windowID, command}` wrapper. `openWindow` creates a window in the same session, and `current` reads that window's state.

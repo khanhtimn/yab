@@ -7,6 +7,11 @@
 #include "include/cef_version_info.h"
 #include "include/wrapper/cef_closure_task.h"
 
+#ifdef CEF_USE_BOOTSTRAP
+#include "include/cef_id_mappers.h"
+void* StoreBootstrapSandboxInfo();
+#endif
+
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -51,11 +56,22 @@ void RetirePrivateSession(std::wstring id) {
     --retiringContexts;
 }
 
-// This development host has no sandbox broker. Only the verifier's loopback HTTP origin
-// is allowed to supply documents or resources to its page.
 CefString Origin(const CefString& url) {
     CefURLParts parts;
     return CefParseURL(url, parts) ? CefString(&parts.origin) : CefString{};
+}
+
+bool AllowsNavigation(const CefString& url, const CefString& fixtureOrigin) {
+    if (url == L"about:blank")
+        return true;
+#ifdef CEF_USE_BOOTSTRAP
+    if (fixtureOrigin.empty()) {
+        const auto address = url.ToWString();
+        return Origin(url) == L"https://chromewebstore.google.com/" || address == L"chrome://extensions/" ||
+            address.starts_with(L"chrome://extensions/?") || address.starts_with(L"chrome-extension://");
+    }
+#endif
+    return Origin(url) == fixtureOrigin;
 }
 
 class FixtureApp final : public CefApp {
@@ -116,7 +132,7 @@ public:
     bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
                         bool, bool) override {
         auto url = request->GetURL();
-        if (rendererFailed_ || (url != L"about:blank" && Origin(url) != origin_))
+        if (rendererFailed_ || !AllowsNavigation(url, origin_))
             return true;
         if (frame->IsMain()) {
             hasDocument_ = false;
@@ -133,6 +149,10 @@ public:
 
     cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
                                             CefRefPtr<CefRequest> request, CefRefPtr<CefCallback>) override {
+#ifdef CEF_USE_BOOTSTRAP
+        if (origin_.empty())
+            return RV_CONTINUE;
+#endif
         return Origin(request->GetURL()) == origin_ ? RV_CONTINUE : RV_CANCEL;
     }
 
@@ -167,7 +187,15 @@ public:
         }
         Resize(bounds_);
         devTools_ = host->AddDevToolsMessageObserver(this);
-        Emit(Event::Ready, browser->GetIdentifier(), cef_version_full(), host->GetRequestContext()->GetCachePath());
+        std::string runtime = cef_version_full();
+#ifdef CEF_USE_BOOTSTRAP
+        for (const char* name : {"IDC_MANAGE_EXTENSIONS", "IDC_EXTENSIONS_SUBMENU",
+                                 "IDC_EXTENSIONS_SUBMENU_VISIT_CHROME_WEB_STORE"}) {
+            const int id = cef_id_for_command_id_name(name);
+            runtime += std::string("; ") + name + "=" + (id >= 0 && host->CanExecuteChromeCommand(id) ? "true" : "false");
+        }
+#endif
+        Emit(Event::Ready, browser->GetIdentifier(), runtime, host->GetRequestContext()->GetCachePath());
     }
 
     void OnBeforeClose(CefRefPtr<CefBrowser>) override {
@@ -299,7 +327,7 @@ public:
 
     void FailFixtureRenderer(uint64_t document) {
         if (browser_ && !closing_ && hasDocument_ && document == navigation_ && selectedForInspection_ &&
-            Origin(browser_->GetMainFrame()->GetURL()) == origin_)
+            !origin_.empty() && Origin(browser_->GetMainFrame()->GetURL()) == origin_)
             browser_->GetHost()->ExecuteDevToolsMethod(0, "Page.crash", nullptr);
     }
 
@@ -366,20 +394,35 @@ private:
 
 EXPORT int yab_cef_initialize(const wchar_t* dataRoot, const wchar_t* processPath) {
     CefSettings settings;
+    void* sandboxInfo = nullptr;
+#ifdef CEF_USE_BOOTSTRAP
+    sandboxInfo = StoreBootstrapSandboxInfo();
+    if (!sandboxInfo)
+        return 0;
+#else
     settings.no_sandbox = true;
+    CefString(&settings.browser_subprocess_path) = processPath;
+#endif
     settings.multi_threaded_message_loop = true;
     settings.command_line_args_disabled = true;
     CefString(&settings.root_cache_path) = dataRoot;
-    CefString(&settings.browser_subprocess_path) = processPath;
     CefString(&settings.log_file) = (std::filesystem::path(dataRoot) / L"cef.log").wstring();
-    return CefInitialize(CefMainArgs(GetModuleHandleW(nullptr)), settings, new FixtureApp, nullptr);
+    return CefInitialize(CefMainArgs(GetModuleHandleW(nullptr)), settings, new FixtureApp, sandboxInfo);
 }
+
+#ifdef CEF_USE_BOOTSTRAP
+EXPORT int yab_cef_store_bootstrap_ready() { return StoreBootstrapSandboxInfo() != nullptr; }
+#endif
 
 EXPORT int yab_cef_pending_pages() { return pageShutdownFailed ? -1 : openPages.load() + retiringContexts.load(); }
 EXPORT void yab_cef_shutdown() { CefShutdown(); }
 
 EXPORT Page* yab_cef_create(uint64_t id, HWND parent, const wchar_t* profile, const wchar_t* privateSession,
                             const wchar_t* origin, Callback callback) {
+#ifdef CEF_USE_BOOTSTRAP
+    if (!StoreBootstrapSandboxInfo())
+        return nullptr;
+#endif
     CefRefPtr<Page> page = new Page(id, parent, origin, callback);
     ++openPages;
     if (!CefPostTask(TID_UI, base::BindOnce(&Page::Create, page, std::wstring(profile), std::wstring(privateSession)))) {
@@ -425,7 +468,7 @@ EXPORT int yab_cef_open_devtools(Page* page, uint64_t request, uint64_t document
     return CefPostTask(TID_UI, base::BindOnce(&Page::OpenDevTools, CefRefPtr<Page>(page), request, document));
 }
 
-// YabCef is built for the loopback fixture only.
+// Renderer failure injection requires the loopback fixture's origin.
 EXPORT int yab_cef_fail_fixture_renderer(Page* page, uint64_t document) {
     return CefPostTask(TID_UI, base::BindOnce(&Page::FailFixtureRenderer, CefRefPtr<Page>(page), document));
 }

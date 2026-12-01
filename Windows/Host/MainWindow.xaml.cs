@@ -130,6 +130,10 @@ public sealed partial class MainWindow : Window
 
     internal async void SubmitAddress(string text)
     {
+#if YAB_CEF_STORE_TRIAL
+        if (CefStoreTrial.TryNavigateExtensions(page, text))
+            return;
+#endif
         await RunWindowCommand(() => browser.Submit(text));
     }
 

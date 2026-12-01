@@ -13,22 +13,32 @@ internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint windo
 
     public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress, Action pageFocused)
     {
+#if YAB_CEF_STORE_TRIAL
+        if (fixtureOrigin is not null)
+            throw new InvalidOperationException("Run loopback verification with the ordinary CEF fixture build.");
+        const string authority = "";
+        const string subprocess = "";
+#else
         if (!Uri.TryCreate(fixtureOrigin, UriKind.Absolute, out var origin) ||
             origin.Scheme != "http" || origin.Host != "127.0.0.1" || origin.UserInfo.Length != 0)
             throw new InvalidOperationException("The CEF development host requires a trusted loopback HTTP fixture origin.");
+        var authority = origin.GetLeftPart(UriPartial.Authority);
+#endif
 
         if (!initialized)
         {
+#if !YAB_CEF_STORE_TRIAL
             var subprocess = Path.Combine(AppContext.BaseDirectory, "YabCefProcess.exe");
             if (!File.Exists(subprocess))
                 throw new InvalidOperationException("Run the CEF trial with Windows/verify.ps1 -Engine cef.");
+#endif
             if (CefNative.Initialize(dataRoot, subprocess) == 0)
                 throw new InvalidOperationException($"CEF initialization failed. See {Path.Combine(dataRoot, "cef.log")}.");
             initialized = true;
         }
 
         var path = selection.PrivateSessionID is null ? Path.Combine(dataRoot, $"profile-{selection.ProfileID:N}") : "";
-        return new CefPage(appWindow, window, path, origin.GetLeftPart(UriPartial.Authority), dispatcher,
+        return new CefPage(appWindow, window, path, authority, dispatcher,
                            selection, observe, focusAddress, pageFocused);
     }
 
@@ -143,8 +153,13 @@ internal sealed class CefPage(
             case CefNative.Event.Ready:
 #if YAB_FIXTURE
                 FixtureProfile = detail!;
+#if YAB_CEF_STORE_TRIAL
+                const string settings = "CEF bootstrap broker; GPU and DirectComposition disabled";
+#else
+                const string settings = "sandbox, GPU, and DirectComposition disabled";
+#endif
                 FixtureRuntime = $"CEF {text}; windowed Chrome-style child HWND in a page slot owned by the WinUI HWND; " +
-                                 $"sandbox, GPU, and DirectComposition disabled; browser id={value}, host pid={Environment.ProcessId}";
+                                 $"{settings}; browser id={value}, host pid={Environment.ProcessId}";
 #endif
                 ready.TrySetResult();
                 break;
@@ -290,6 +305,10 @@ internal static partial class CefNative
 
     [LibraryImport(Library, EntryPoint = "yab_cef_initialize", StringMarshalling = StringMarshalling.Utf16)]
     internal static partial int Initialize(string dataRoot, string processPath);
+#if YAB_CEF_STORE_TRIAL
+    [LibraryImport(Library, EntryPoint = "yab_cef_store_bootstrap_ready")]
+    internal static partial int StoreBootstrapReady();
+#endif
     [LibraryImport(Library, EntryPoint = "yab_cef_pending_pages")]
     internal static partial int PendingPages();
     [LibraryImport(Library, EntryPoint = "yab_cef_shutdown")]
