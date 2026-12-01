@@ -79,6 +79,13 @@ Both runs start the same WinUI shell and local HTTP fixture. The verifier types 
 
 The verifier prints an evidence directory under .build/windows containing screenshots, the loopback request log, runtime details, observations, and the result. A WebView2 Ctrl+L miss is reported in the result after Escape is checked from a separate native Address click. Regressions in CEF's focus round trip and either engine's shared fixture fail the run. Set YAB_PYTHON to use another Python 3 executable. Use -SkipBuild to reuse a fixture host built for the requested engine.
 
+For the native hosting matrix, run these commands in Windows PowerShell. Omit `-HostingCapture` to run only the baseline interaction. For the full matrix, follow the prompts in order and record or restore any desktop settings you change for the trial.
+
+    .\Windows\verify.ps1 -Hosting -Engine webview2 -HostingCapture snap,dpi,theme,screen-reader
+    .\Windows\verify.ps1 -Hosting -Engine cef -HostingCapture snap,dpi,theme,screen-reader
+
+The matrix uses real pointer and keyboard input, desktop pixels, UI Automation, and loopback page observations. Each run writes `hosting-results.jsonl`, runtime versions, screenshots, and the native window tree. The verifier returns a failure status after recording the matrix if a check fails or a requested transition is incomplete. [Observed results](../docs/windows-hosting-comparison.md)
+
 ### Trial results
 
 Verified on Windows 11 x64, build 26300. The two engines used the same Swift ABI version 1.
@@ -91,7 +98,7 @@ Verified on Windows 11 x64, build 26300. The two engines used the same Swift ABI
 | Ctrl+L from a focused web input | The page received the shortcut | The native address field received focus and the page did not receive the shortcut |
 | Escape to the same page input | Passed after clicking the native address field | Passed after Ctrl+L |
 
-CEF's Chrome-style browser has a windowed child HWND inside a borderless slot owned by the WinUI window. This establishes the hosting, navigation, and focus results above. Overlay stacking, accessibility, broader windowing behavior, sandboxed deployment, and the release engine choice are tracked separately. [Focus and overlay](https://github.com/khanhtimn/yab/issues/11) · [Hosting comparison](https://github.com/khanhtimn/yab/issues/18) · [Engine decision](https://github.com/khanhtimn/yab/issues/7)
+CEF's Chrome-style browser has a windowed child HWND inside a borderless slot owned by the WinUI window. The hosting matrix covers overlay stacking, accessibility, and windowing behavior. Sandboxed deployment remains part of the release engine choice. [Focus and overlay](https://github.com/khanhtimn/yab/issues/11) · [Hosting comparison](../docs/windows-hosting-comparison.md) · [Engine decision](https://github.com/khanhtimn/yab/issues/7)
 
 On Mac, run the normal Yab Dev build and the AddressTests, IDNTests, BrowserModelTests, FieldAddressSearchTests, and SpaceProfileTests suites.
 

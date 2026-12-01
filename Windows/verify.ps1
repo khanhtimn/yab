@@ -5,6 +5,8 @@ param(
     [switch]$Session,
     [switch]$Private,
     [switch]$Recovery,
+    [switch]$Hosting,
+    [ValidateSet('snap', 'dpi', 'theme', 'screen-reader')][string[]]$HostingCapture,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2'
 )
 
@@ -19,6 +21,10 @@ if ($Private -and ($Session -or $Spaces -or $VerifyField)) {
 if ($Recovery -and ($Session -or $Spaces -or $VerifyField -or $Private)) {
     throw 'Run -Recovery by itself with either engine.'
 }
+if ($Hosting -and ($Session -or $Spaces -or $VerifyField -or $Private -or $Recovery)) {
+    throw 'Run -Hosting by itself with either engine.'
+}
+if ($HostingCapture -and !$Hosting) { throw 'Use -HostingCapture with -Hosting.' }
 $build = Join-Path $PSScriptRoot '../.build/windows'
 if (!$SkipBuild) { & "$PSScriptRoot/build.ps1" -Fixture -Engine $Engine }
 $app = Join-Path $build 'fixture-host/YabWindows.exe'
@@ -32,6 +38,8 @@ using System.Text;
 public static class FixtureDesktop {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr window);
     [StructLayout(LayoutKind.Sequential)] struct Point { public int X; public int Y; }
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out Rect rect, int size);
@@ -91,8 +99,12 @@ public static class FixtureDesktop {
     }
 
     public static IntPtr Click(IntPtr window, int x, int y, bool restorePointer, bool contextMenu) {
+        return Click(window, x, y, restorePointer, contextMenu, true);
+    }
+
+    public static IntPtr Click(IntPtr window, int x, int y, bool restorePointer, bool contextMenu, bool topmost) {
         const uint NoMoveOrSizeOrActivate = 0x0013;
-        if (!SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, NoMoveOrSizeOrActivate))
+        if (!SetWindowPos(window, new IntPtr(topmost ? -1 : 0), 0, 0, 0, 0, NoMoveOrSizeOrActivate))
             throw new InvalidOperationException("Could not raise the fixture window.");
         IntPtr target = WindowFromPoint(new Point { X = x, Y = y });
         if (GetAncestor(target, 3) != window)
@@ -121,6 +133,11 @@ public static class FixtureDesktop {
     public static IntPtr ClickPage(IntPtr window, int x, int y) {
         Point point = PagePoint(window, x, y);
         return Click(window, point.X, point.Y);
+    }
+
+    public static System.Drawing.Point ClientOrigin(IntPtr window) {
+        Point point = PagePoint(window, 0, 0);
+        return new System.Drawing.Point(point.X, point.Y);
     }
 
     public static bool OwnsForeground(IntPtr window) {
@@ -165,6 +182,11 @@ public static class FixtureDesktop {
 }
 '@
 [void][FixtureDesktop]::SetProcessDpiAwarenessContext([IntPtr](-4))
+if ($Hosting) {
+    [void][FixtureDesktop]::SetThreadDpiAwarenessContext([IntPtr](-4))
+    Add-Type -Path "$PSScriptRoot/Tests/HostingPaint.cs" -ReferencedAssemblies System.Drawing
+    . "$PSScriptRoot/Tests/verify-hosting.ps1"
+}
 
 function Wait-For($Description, [scriptblock]$Check) {
     $deadline = [DateTime]::UtcNow.AddSeconds(40)
@@ -178,10 +200,12 @@ function Wait-For($Description, [scriptblock]$Check) {
     throw "Timed out waiting for $Description."
 }
 
+$fixtureCaptureInset = 8
+
 function Save-Window($Window, $Name) {
     $bounds = [FixtureDesktop]::Frame($Window)
     # Crop the rounded corners to keep the capture inside the fixture window.
-    $inset = 8
+    $inset = $fixtureCaptureInset
     $bitmap = [Drawing.Bitmap]::new($bounds.Right - $bounds.Left - 2 * $inset,
         $bounds.Bottom - $bounds.Top - 2 * $inset)
     $graphics = [Drawing.Graphics]::FromImage($bitmap)
@@ -431,6 +455,7 @@ try {
     $env:YAB_WINDOWS_VERIFY_SESSION = if ($Session) { '1' } else { '0' }
     $env:YAB_WINDOWS_VERIFY_PRIVATE = if ($Private) { '1' } else { '0' }
     $env:YAB_WINDOWS_VERIFY_RECOVERY = if ($Recovery) { '1' } else { '0' }
+    $env:YAB_WINDOWS_VERIFY_HOSTING = if ($Hosting) { '1' } else { '0' }
     $appDir = Split-Path $app -Parent
     $runtime = (Get-Content "$appDir/swift-runtime.txt" -Raw).Trim()
     $env:DOTNET_ROOT = (Get-Content "$appDir/dotnet-root.txt" -Raw).Trim()
@@ -551,6 +576,10 @@ try {
             [Windows.Automation.AutomationElement]::AutomationIdProperty, 'Address')
         $element = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
         if ($element -and $element.Current.IsEnabled) { $element }
+    }
+    if ($Hosting) {
+        Invoke-HostingMatrix -Captures $HostingCapture
+        return
     }
     $bounds = $field.Current.BoundingRectangle
     [void][FixtureDesktop]::Click($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),

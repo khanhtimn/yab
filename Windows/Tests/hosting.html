@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hosting fixture</title>
+<style>
+  :root { color-scheme: light dark; font: 16px system-ui; background: #17ad62; }
+  body { margin: 0; }
+  label { position: absolute; top: 128px; left: 32px; padding: 8px; background: Canvas; color: CanvasText; }
+  #paint-reference { position: absolute; top: 116px; left: 16px; width: 8px; height: 8px; }
+</style>
+<span id="paint-reference" aria-hidden="true"></span>
+<label>Hosting page input <input id="hosting-input" autocomplete="off"></label>
+<script>
+  const input = document.querySelector("#hosting-input");
+  const loads = Number(sessionStorage.getItem("hostingLoads") || 0) + 1;
+  sessionStorage.setItem("hostingLoads", String(loads));
+  let shortcuts = 0;
+  document.addEventListener("keydown", event => {
+    if (event.ctrlKey && event.key.toLowerCase() === "l") shortcuts++;
+  });
+  document.addEventListener("pointerdown", () => {
+    const presses = Number(sessionStorage.getItem("hostingPresses") || 0) + 1;
+    sessionStorage.setItem("hostingPresses", String(presses));
+  });
+  function center(element) {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return [x + width / 2, y + height / 2];
+  }
+  window.hostingState = () => ({
+    input: center(input),
+    reference: center(document.querySelector("#paint-reference")),
+    focused: document.hasFocus() && document.activeElement === input,
+    value: input.value,
+    shortcuts,
+    presses: Number(sessionStorage.getItem("hostingPresses") || 0),
+    loads,
+    dark: matchMedia("(prefers-color-scheme: dark)").matches,
+    devicePixelRatio,
+    viewport: [innerWidth, innerHeight]
+  });
+</script>
+</html>
