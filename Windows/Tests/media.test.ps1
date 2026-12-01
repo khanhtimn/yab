@@ -1,5 +1,6 @@
 param(
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2',
+    [ValidateSet('widevine', 'playready')][string]$ProtectedSample,
     [string]$AppDir
 )
 
@@ -12,24 +13,49 @@ if (!(Test-Path -LiteralPath "$AppDir/$entry" -PathType Leaf)) {
 $AppDir = (Resolve-Path -LiteralPath $AppDir).Path
 . "$PSScriptRoot/isolated-desktop.ps1"
 
-$python = if ($env:YAB_PYTHON) { $env:YAB_PYTHON } else { 'python.exe' }
-$name = "yab-media-$Engine-$([Guid]::NewGuid().ToString('N'))"
+$bundledPython = Join-Path $env:LOCALAPPDATA 'Programs/Swift/Python-3.10.1/usr/bin/python.exe'
+$python = if ($env:YAB_PYTHON) { $env:YAB_PYTHON }
+          elseif (Test-Path -LiteralPath $bundledPython -PathType Leaf) { $bundledPython }
+          else { 'python.exe' }
+$kind = if ($ProtectedSample) { $ProtectedSample } else { 'clear' }
+$name = "yab-media-$Engine-$kind-$([Guid]::NewGuid().ToString('N'))"
 $evidence = (New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) $name)).FullName
 Write-Output "Media probe evidence $evidence"
 $site = (New-Item -ItemType Directory "$evidence/site").FullName
-Copy-Item -LiteralPath "$PSScriptRoot/media.html", "$PSScriptRoot/media.js" -Destination $site
-
-$source = 'https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/media/test/data/bear-320x240.webm?format=TEXT'
-$encoded = & curl.exe --fail --silent --show-error --location --max-time 30 $source
-if ($LASTEXITCODE) { throw "Could not download the public Chromium media control. See $evidence." }
-$control = "$site/bear-320x240.webm"
-[IO.File]::WriteAllBytes($control, [Convert]::FromBase64String($encoded -join ''))
-$hash = (Get-FileHash -LiteralPath $control -Algorithm SHA256).Hash
-if ($hash -ne '834DBADAB368D6DBDEAF973D8F2398A36D6FE584965781877EE46FFCC570ED59') {
-    throw "The public Chromium media control changed. See $evidence."
+if ($ProtectedSample) {
+    $player = 'https://cdn.jsdelivr.net/npm/shaka-player@5.3.6/dist/shaka-player.compiled.js'
+    $library = "$site/shaka-player.compiled.js"
+    & curl.exe --fail --silent --show-error --location --proto '=https' --max-time 30 --output $library $player
+    if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $library -Algorithm SHA256).Hash -ne
+        '9E8560C7265B520AB9D08E6BC2F946F7C22BEBC3C6B77EC860541C670093CC0B') {
+        throw "Could not obtain the pinned Shaka Player. See $evidence."
+    }
+    Copy-Item -LiteralPath "$PSScriptRoot/media-encrypted.js" -Destination $site
+    @"
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="fixture" content="$ProtectedSample">
+<title>Public encrypted media fixture</title>
+<video controls></video>
+<script src="shaka-player.compiled.js"></script>
+<script src="media-encrypted.js"></script>
+</html>
+"@ | Set-Content -LiteralPath "$site/media.html" -Encoding ASCII
+} else {
+    Copy-Item -LiteralPath "$PSScriptRoot/media.html", "$PSScriptRoot/media.js" -Destination $site
+    $source = 'https://chromium.googlesource.com/chromium/src/+/refs/tags/158.0.8127.89/media/test/data/bear-320x240.webm?format=TEXT'
+    $encoded = & curl.exe --fail --silent --show-error --location --max-time 30 $source
+    if ($LASTEXITCODE) { throw "Could not download the public Chromium media control. See $evidence." }
+    $control = "$site/bear-320x240.webm"
+    [IO.File]::WriteAllBytes($control, [Convert]::FromBase64String($encoded -join ''))
+    $hash = (Get-FileHash -LiteralPath $control -Algorithm SHA256).Hash
+    if ($hash -ne '834DBADAB368D6DBDEAF973D8F2398A36D6FE584965781877EE46FFCC570ED59') {
+        throw "The public Chromium media control changed. See $evidence."
+    }
+    "Source $source`nSHA-256 $hash`nContainer WebM, video VP8, audio Vorbis" |
+        Set-Content -LiteralPath "$evidence/control.txt"
 }
-"Source $source`nSHA-256 $hash`nContainer WebM, video VP8, audio Vorbis" |
-    Set-Content -LiteralPath "$evidence/control.txt"
 
 $originalEnvironment = @{
     YAB_WINDOWS_MEDIA_ROOT = $env:YAB_WINDOWS_MEDIA_ROOT
@@ -93,6 +119,22 @@ try {
     if (!$hostProcess.WaitForExit(12000) -or $hostProcess.ExitCode -ne 0 -or
         (Test-Path -LiteralPath "$evidence/profile/shutdown-failure.txt")) {
         throw "The media host did not exit cleanly. See $evidence."
+    }
+    if ($ProtectedSample) {
+        $observation = $report.observations
+        if ($observation.sample -ne $ProtectedSample -or (!$observation.failure -and
+            (!$observation.keySystem -or !$observation.mediaKeysAttached -or
+             ($observation.endTime - $observation.startTime) -lt 1 -or $observation.decodedFrames -lt 5 -or
+             $observation.muted -or $observation.videoError -or
+             (!$report.webView2DocumentPlayingAudio -and $observation.decodedAudioBytes -le 0)))) {
+            throw "The protected sample returned inconclusive evidence. See $evidence."
+        }
+        if ($observation.failure) {
+            Write-Output "$Engine $ProtectedSample did not play. See $evidence/media.json."
+        } else {
+            Write-Output "$Engine $ProtectedSample advanced with $($observation.keySystem). See $evidence/media.json."
+        }
+        return
     }
     $media = $report.observations.playback
     if ($media.error -or $media.play -ne 'started' -or $media.muted -or

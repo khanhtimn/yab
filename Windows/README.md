@@ -126,6 +126,23 @@ On the Chrome-style child, `CanExecuteChromeCommand` returned `false` for `IDC_M
 
 Run `./Windows/build.ps1 -CefStoreTrial -Run` to start an interactive trial with a fresh profile under Windows temp. This keeps Chromium's unpack directory and its destination profile on the same volume. Paste the signed item's HTTPS Store URL into Address. Use `chrome://extensions/` to open management in the current Space's website profile, or a loopback address to check page focus and extension actions. Close the trial before reopening its printed evidence directory with `-CefStoreTrial -Run -CefStoreEvidence <directory>`. This reuses the two test profile identities for restart-dependent settings. [Observed Store lifecycle and remaining gaps](../docs/windows-store-comparison.md)
 
+## Licensed playback trial
+
+Build and run the clear playback and EME probe in each candidate. The probe runs on an isolated Windows desktop with a fresh profile. It checks advancing playback, decoded video frames, and audio on a public clear clip. It records each requested key-system configuration in `media.json`, along with the runtime and hosting mode.
+
+    .\Windows\build.ps1 -MediaTrial -Engine webview2
+    .\Windows\Tests\media.test.ps1 -Engine webview2
+    .\Windows\build.ps1 -MediaTrial -Engine cef
+    .\Windows\Tests\media.test.ps1 -Engine cef
+
+Add `-ProtectedSample widevine` or `-ProtectedSample playready` to the probe command to use the corresponding public encrypted test stream. The report records either advancing decoded media with an attached key system or the error the player returned.
+
+For a licensed service, open a fresh trial profile and sign in directly in the service window. Use an entitled title and let it play. The observer records media timestamps, decoder counters, and WebView2's audio state from the selected service origin and its same-origin frames. It writes `service-media.jsonl` in the printed evidence directory.
+
+    .\Windows\build.ps1 -MediaTrial -Engine webview2 -Run -MediaServiceUrl 'https://tv.apple.com/'
+
+Use `-Engine cef` for the stock sandboxed CEF host. [Playback comparison](../docs/windows-licensed-playback-comparison.md)
+
 ## Swift ABI
 
 The C header describes the version and buffer ownership. Create takes UTF-8 JSON with `windowID`, optional `spaces`, and optional `searchTemplate`. Each Space has an `id`, `ownSignIns`, and optional `signInWith`. Omit `spaces` to use the default Space. Omit `searchTemplate` to use Google. An invalid template disables search for the model. `yab_browser_session_read_v1` copies a versioned logical snapshot. Pass that object in `session` to restore it on create. Commands can target a window via a `{windowID, command}` wrapper. `openWindow` creates a window in the same session, and `current` reads that window's state.

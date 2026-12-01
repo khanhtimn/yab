@@ -64,6 +64,7 @@ internal static partial class BrowserMediaTrial
                 await Task.Delay(50);
             }
             var document = window.Selection.Document;
+            wait.Restart();
             bool? browserAudio = page is WebView2Page ? false : null;
             while (wait.Elapsed < TimeSpan.FromSeconds(20) && window.Page == page && window.Selection.Document == document)
             {

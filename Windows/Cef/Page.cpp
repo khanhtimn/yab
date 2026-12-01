@@ -165,6 +165,14 @@ public:
 #ifdef CEF_USE_BOOTSTRAP
         if (origin_.empty())
             return RV_CONTINUE;
+        if (mode == Mode::MediaProbe) {
+            const auto url = request->GetURL().ToWString();
+            if (url.starts_with(L"https://storage.googleapis.com/shaka-demo-assets/angel-one-widevine/") ||
+                url.starts_with(L"https://test.playready.microsoft.com/media/profficialsite/tearsofsteel_4k.ism/") ||
+                url.starts_with(L"https://test.playready.microsoft.com/service/rightsmanager.asmx?") ||
+                url == L"https://cwip-shaka-proxy.appspot.com/no_auth")
+                return RV_CONTINUE;
+        }
 #endif
         return Origin(request->GetURL()) == origin_ ? RV_CONTINUE : RV_CANCEL;
     }
