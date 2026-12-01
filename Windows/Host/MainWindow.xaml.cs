@@ -46,9 +46,14 @@ public sealed partial class MainWindow : Window
             SpaceControls.Visibility = Visibility.Collapsed;
             AutomationProperties.SetName(NewTabButton, "New Private Tab");
         }
+#if YAB_MEDIA_TRIAL
+        var allowFixtureAutoplay = fixtureOrigin is not null;
+#else
+        const bool allowFixtureAutoplay = false;
+#endif
         engine = candidate switch
         {
-            PageEngine.WebView2 => new WebView2Engine(dataRoot, enableBrowserExtensions),
+            PageEngine.WebView2 => new WebView2Engine(dataRoot, enableBrowserExtensions, allowFixtureAutoplay),
 #if YAB_FIXTURE
             PageEngine.Cef => new CefEngine(dataRoot, AppWindow, WinRT.Interop.WindowNative.GetWindowHandle(this),
                                             DispatcherQueue, fixtureOrigin),

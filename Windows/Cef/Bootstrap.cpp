@@ -11,6 +11,8 @@ void* brokerSandboxInfo = nullptr;
 
 int Fail(const char* message, int code) {
     const auto* root = _wgetenv(L"YAB_CEF_STORE_ROOT");
+    if (!root || !*root)
+        root = _wgetenv(L"YAB_WINDOWS_MEDIA_ROOT");
     if (root && *root) {
         std::ofstream failure(std::filesystem::path(root) / L"bootstrap-failure.txt");
         failure << message << " (0x" << std::hex << code << ")\n";

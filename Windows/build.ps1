@@ -2,6 +2,8 @@ param(
     [switch]$Test,
     [switch]$Fixture,
     [switch]$CefStoreTrial,
+    [switch]$MediaTrial,
+    [uri]$MediaServiceUrl,
     [string]$CefStoreEvidence,
     [switch]$Run,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2',
@@ -12,10 +14,16 @@ $ErrorActionPreference = 'Stop'
 if ($CefStoreEvidence -and (!$CefStoreTrial -or !$Run)) {
     throw 'Use -CefStoreEvidence with -CefStoreTrial -Run to reopen a Store trial.'
 }
+if ($MediaServiceUrl -and (!$MediaTrial -or !$Run -or !$MediaServiceUrl.IsAbsoluteUri -or
+    $MediaServiceUrl.Scheme -ne 'https' -or $MediaServiceUrl.UserInfo)) {
+    throw 'Use -MediaServiceUrl with -MediaTrial -Run and supply an absolute HTTPS URL.'
+}
 if ($CefStoreTrial) {
+    if ($MediaTrial) { throw 'Build the Store and media trials separately.' }
     $Fixture = $true
     $Engine = 'cef'
 }
+if ($MediaTrial) { $Fixture = $true }
 if ($Engine -eq 'cef' -and !$Fixture) {
     throw 'Use Windows/verify.ps1 -Engine cef to run the loopback-only CEF trial.'
 }
@@ -64,23 +72,34 @@ $dotnet = (Get-Command dotnet.exe -ErrorAction SilentlyContinue).Source
 if (!$dotnet) { $dotnet = Join-Path $env:LOCALAPPDATA 'Microsoft/dotnet/dotnet.exe' }
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $fixtureValue = if ($Fixture) { 'true' } else { 'false' }
-$appDir = Join-Path $build $(if ($CefStoreTrial) { 'cef-store-host' } elseif ($Fixture) { 'fixture-host' } else { 'host' })
-$storeProperties = if ($CefStoreTrial) { @('-p:YabCefStoreTrial=true', '-p:UseAppHost=false') } else { @() }
-& $dotnet build "$PSScriptRoot/Host/YabWindows.csproj" -r win-x64 -o $appDir --artifacts-path "$appDir/artifacts" "-p:YabFixture=$fixtureValue" @storeProperties
+$sandboxedCef = $CefStoreTrial -or ($MediaTrial -and $Engine -eq 'cef')
+$appDir = Join-Path $build $(if ($MediaTrial) { "media-$Engine-host" } elseif ($CefStoreTrial) { 'cef-store-host' } elseif ($Fixture) { 'fixture-host' } else { 'host' })
+$trialProperties = @()
+if ($CefStoreTrial) { $trialProperties += '-p:YabCefStoreTrial=true' }
+if ($MediaTrial) { $trialProperties += "-p:YabMediaTrial=$Engine" }
+if ($sandboxedCef) { $trialProperties += '-p:UseAppHost=false' }
+& $dotnet build "$PSScriptRoot/Host/YabWindows.csproj" -r win-x64 -o $appDir --artifacts-path "$appDir/artifacts" "-p:YabFixture=$fixtureValue" @trialProperties
 if ($LASTEXITCODE -ne 0) { throw "WinUI build failed ($LASTEXITCODE)." }
 Copy-Item -LiteralPath $bridge -Destination $appDir -Force
 Set-Content -LiteralPath "$appDir/swift-runtime.txt" -Value $runtime -Encoding UTF8
 Set-Content -LiteralPath "$appDir/dotnet-root.txt" -Value (Split-Path -Parent $dotnet) -Encoding UTF8
 if ($Engine -eq 'cef') {
-    & "$PSScriptRoot/Cef/build.ps1" -BuildRoot $build -AppDir $appDir -StoreTrial:$CefStoreTrial
+    & "$PSScriptRoot/Cef/build.ps1" -BuildRoot $build -AppDir $appDir -Sandbox:$sandboxedCef
 }
 Write-Output "Windows host $appDir"
 if ($Run) {
     $env:DOTNET_ROOT = Split-Path -Parent $dotnet
     $env:Path = "$runtime;$env:Path"
     $executable = 'YabWindows.exe'
+    if ($sandboxedCef) { $executable = 'YabCef.exe' }
+    if ($MediaTrial) {
+        $env:YAB_WINDOWS_MEDIA_ROOT = Join-Path ([IO.Path]::GetTempPath()) "yab-media-$Engine-$([Guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory $env:YAB_WINDOWS_MEDIA_ROOT | Out-Null
+        Remove-Item Env:YAB_WINDOWS_MEDIA_ORIGIN -ErrorAction SilentlyContinue
+        $env:YAB_WINDOWS_MEDIA_SERVICE_URL = if ($MediaServiceUrl) { $MediaServiceUrl.AbsoluteUri } else { $null }
+        Write-Output "Media trial profile $env:YAB_WINDOWS_MEDIA_ROOT"
+    }
     if ($CefStoreTrial) {
-        $executable = 'YabCef.exe'
         if ($CefStoreEvidence) {
             $env:YAB_CEF_STORE_ROOT = (Resolve-Path -LiteralPath $CefStoreEvidence).Path
             if (!(Test-Path -LiteralPath (Join-Path $env:YAB_CEF_STORE_ROOT 'store-spaces.json') -PathType Leaf)) {

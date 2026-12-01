@@ -23,6 +23,15 @@
   <PropertyGroup Condition="'$(YabCefStoreTrial)' == 'true'">
     <DefineConstants>$(DefineConstants);YAB_CEF_STORE_TRIAL</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(YabCefStoreTrial)' == 'true' Or '$(YabMediaTrial)' == 'cef'">
+    <DefineConstants>$(DefineConstants);YAB_CEF_SANDBOX</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(YabMediaTrial)' == 'webview2' Or '$(YabMediaTrial)' == 'cef'">
+    <DefineConstants>$(DefineConstants);YAB_MEDIA_TRIAL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(YabMediaTrial)' == 'webview2' Or '$(YabMediaTrial)' == 'cef'">
+    <Compile Include="../Tests/BrowserMediaTrial.cs" Link="BrowserMediaTrial.cs" />
+  </ItemGroup>
   <ItemGroup Condition="'$(YabFixture)' == 'true'">
     <Compile Include="../Tests/BrowserFixture.cs" Link="BrowserFixture.cs" />
     <Compile Include="../Tests/BrowserMoveFixture.cs" Link="BrowserMoveFixture.cs" />

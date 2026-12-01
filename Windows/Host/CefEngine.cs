@@ -13,11 +13,15 @@ internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint windo
 
     public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress, Action pageFocused)
     {
+#if YAB_CEF_SANDBOX
+        const string subprocess = "";
 #if YAB_CEF_STORE_TRIAL
         if (fixtureOrigin is not null)
             throw new InvalidOperationException("Run loopback verification with the ordinary CEF fixture build.");
         const string authority = "";
-        const string subprocess = "";
+#else
+        var authority = fixtureOrigin is null ? "" : new Uri(fixtureOrigin).GetLeftPart(UriPartial.Authority);
+#endif
 #else
         if (!Uri.TryCreate(fixtureOrigin, UriKind.Absolute, out var origin) ||
             origin.Scheme != "http" || origin.Host != "127.0.0.1" || origin.UserInfo.Length != 0)
@@ -27,12 +31,17 @@ internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint windo
 
         if (!initialized)
         {
-#if !YAB_CEF_STORE_TRIAL
+#if !YAB_CEF_SANDBOX
             var subprocess = Path.Combine(AppContext.BaseDirectory, "YabCefProcess.exe");
             if (!File.Exists(subprocess))
                 throw new InvalidOperationException("Run the CEF trial with Windows/verify.ps1 -Engine cef.");
 #endif
-            if (CefNative.Initialize(dataRoot, subprocess) == 0)
+#if YAB_MEDIA_TRIAL && YAB_CEF_SANDBOX
+            var mode = fixtureOrigin is null ? CefNative.Mode.MediaService : CefNative.Mode.MediaProbe;
+#else
+            const CefNative.Mode mode = CefNative.Mode.Default;
+#endif
+            if (CefNative.Initialize(dataRoot, subprocess, mode) == 0)
                 throw new InvalidOperationException($"CEF initialization failed. See {Path.Combine(dataRoot, "cef.log")}.");
             initialized = true;
         }
@@ -153,7 +162,9 @@ internal sealed class CefPage(
             case CefNative.Event.Ready:
 #if YAB_FIXTURE
                 FixtureProfile = detail!;
-#if YAB_CEF_STORE_TRIAL
+#if YAB_MEDIA_TRIAL && YAB_CEF_SANDBOX
+                const string settings = "CEF bootstrap broker; stock media and GPU settings";
+#elif YAB_CEF_SANDBOX
                 const string settings = "CEF bootstrap broker; GPU and DirectComposition disabled";
 #else
                 const string settings = "sandbox, GPU, and DirectComposition disabled";
@@ -304,8 +315,9 @@ internal static partial class CefNative
     }
 
     [LibraryImport(Library, EntryPoint = "yab_cef_initialize", StringMarshalling = StringMarshalling.Utf16)]
-    internal static partial int Initialize(string dataRoot, string processPath);
-#if YAB_CEF_STORE_TRIAL
+    internal static partial int Initialize(string dataRoot, string processPath, Mode mode);
+    internal enum Mode { Default, MediaProbe, MediaService }
+#if YAB_CEF_SANDBOX
     [LibraryImport(Library, EntryPoint = "yab_cef_store_bootstrap_ready")]
     internal static partial int StoreBootstrapReady();
 #endif

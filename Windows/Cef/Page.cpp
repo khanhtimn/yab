@@ -18,6 +18,9 @@ void* StoreBootstrapSandboxInfo();
 #include <map>
 
 namespace {
+enum class Mode : int { Default, MediaProbe, MediaService };
+Mode mode = Mode::Default;  // Set before CEF starts its threads, read-only after that.
+
 enum class Event : int {
     Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused, OpenLink,
     RendererFailed, DevToolsResult
@@ -65,6 +68,10 @@ bool AllowsNavigation(const CefString& url, const CefString& fixtureOrigin) {
     if (url == L"about:blank")
         return true;
 #ifdef CEF_USE_BOOTSTRAP
+    if (mode == Mode::MediaService) {
+        CefURLParts parts;
+        return CefParseURL(url, parts) && CefString(&parts.scheme) == L"https";
+    }
     if (fixtureOrigin.empty()) {
         const auto address = url.ToWString();
         const auto origin = Origin(url).ToWString();
@@ -80,9 +87,13 @@ class FixtureApp final : public CefApp {
 public:
     void OnBeforeCommandLineProcessing(const CefString& processType, CefRefPtr<CefCommandLine> commandLine) override {
         if (processType.empty()) {
-            commandLine->AppendSwitch("disable-background-networking");
-            commandLine->AppendSwitch("disable-gpu");
-            commandLine->AppendSwitch("disable-direct-composition");
+            if (mode == Mode::Default) {
+                commandLine->AppendSwitch("disable-background-networking");
+                commandLine->AppendSwitch("disable-gpu");
+                commandLine->AppendSwitch("disable-direct-composition");
+            } else if (mode == Mode::MediaProbe) {
+                commandLine->AppendSwitchWithValue("autoplay-policy", "no-user-gesture-required");
+            }
             commandLine->AppendSwitch("no-first-run");
         }
     }
@@ -394,17 +405,21 @@ private:
 
 #define EXPORT extern "C" __declspec(dllexport)
 
-EXPORT int yab_cef_initialize(const wchar_t* dataRoot, const wchar_t* processPath) {
+EXPORT int yab_cef_initialize(const wchar_t* dataRoot, const wchar_t* processPath, Mode requestedMode) {
     CefSettings settings;
     void* sandboxInfo = nullptr;
 #ifdef CEF_USE_BOOTSTRAP
     sandboxInfo = StoreBootstrapSandboxInfo();
-    if (!sandboxInfo)
+    if (!sandboxInfo || (requestedMode != Mode::Default && requestedMode != Mode::MediaProbe &&
+                         requestedMode != Mode::MediaService))
         return 0;
 #else
+    if (requestedMode != Mode::Default)
+        return 0;
     settings.no_sandbox = true;
     CefString(&settings.browser_subprocess_path) = processPath;
 #endif
+    mode = requestedMode;
     settings.multi_threaded_message_loop = true;
     settings.command_line_args_disabled = true;
     CefString(&settings.root_cache_path) = dataRoot;
@@ -422,7 +437,8 @@ EXPORT void yab_cef_shutdown() { CefShutdown(); }
 EXPORT Page* yab_cef_create(uint64_t id, HWND parent, const wchar_t* profile, const wchar_t* privateSession,
                             const wchar_t* origin, Callback callback) {
 #ifdef CEF_USE_BOOTSTRAP
-    if (!StoreBootstrapSandboxInfo())
+    if (!StoreBootstrapSandboxInfo() || (mode == Mode::MediaProbe && !*origin) ||
+        (mode == Mode::MediaService && *origin))
         return nullptr;
 #endif
     CefRefPtr<Page> page = new Page(id, parent, origin, callback);

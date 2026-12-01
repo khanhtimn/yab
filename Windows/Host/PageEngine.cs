@@ -31,14 +31,19 @@ internal interface ILivePage : IDisposable
 
 internal enum PageEngine { WebView2, Cef }
 
-internal sealed class WebView2Engine(string dataRoot, bool enableBrowserExtensions) : IPageEngine
+internal sealed class WebView2Engine(string dataRoot, bool enableBrowserExtensions, bool allowFixtureAutoplay = false) : IPageEngine
 {
     private Task<CoreWebView2Environment>? environment;
 
     public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress, Action pageFocused)
     {
-        environment ??= CoreWebView2Environment.CreateWithOptionsAsync(null, dataRoot,
-            new() { AreBrowserExtensionsEnabled = enableBrowserExtensions }).AsTask();
+        if (environment is null)
+        {
+            var options = new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = enableBrowserExtensions };
+            if (allowFixtureAutoplay)
+                options.AdditionalBrowserArguments = "--autoplay-policy=no-user-gesture-required";
+            environment = CoreWebView2Environment.CreateWithOptionsAsync(null, dataRoot, options).AsTask();
+        }
         return new WebView2Page(environment, selection, observe, pageFocused);
     }
 }
@@ -150,6 +155,9 @@ internal sealed class WebView2Page(
 
 #if YAB_FIXTURE
     internal CoreWebView2Profile FixtureExtensionProfile => view.CoreWebView2.Profile;
+#if YAB_MEDIA_TRIAL
+    internal bool FixturePlayingAudio => view.CoreWebView2.IsDocumentPlayingAudio;
+#endif
     public string FixtureProfile => view.CoreWebView2.Profile.ProfileName;
     public string FixtureRuntime =>
         $"WebView2 {view.CoreWebView2.Environment.BrowserVersionString}; WinUI WebView2 composition control; " +

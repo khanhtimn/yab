@@ -15,7 +15,9 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-#if YAB_CEF_STORE_TRIAL
+#if YAB_MEDIA_TRIAL
+        windows.Add(BrowserMediaTrial.Launch());
+#elif YAB_CEF_STORE_TRIAL
         windows.Add(CefStoreTrial.Launch());
 #else
 #if YAB_FIXTURE
