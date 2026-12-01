@@ -7,6 +7,7 @@ param(
     [switch]$Recovery,
     [switch]$Hosting,
     [ValidateSet('snap', 'dpi', 'theme', 'screen-reader')][string[]]$HostingCapture,
+    [string]$StorePackage,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2'
 )
 
@@ -25,6 +26,15 @@ if ($Hosting -and ($Session -or $Spaces -or $VerifyField -or $Private -or $Recov
     throw 'Run -Hosting by itself with either engine.'
 }
 if ($HostingCapture -and !$Hosting) { throw 'Use -HostingCapture with -Hosting.' }
+if ($StorePackage) {
+    if ($Engine -ne 'webview2' -or $Session -or $Spaces -or $VerifyField -or $Private -or $Recovery -or $Hosting) {
+        throw 'Use -StorePackage by itself with WebView2.'
+    }
+    $StorePackage = (Resolve-Path -LiteralPath $StorePackage).Path
+    if (!(Test-Path -LiteralPath $StorePackage -PathType Leaf) -or [IO.Path]::GetExtension($StorePackage) -ne '.crx') {
+        throw '-StorePackage requires a downloaded CRX file.'
+    }
+}
 $build = Join-Path $PSScriptRoot '../.build/windows'
 if (!$SkipBuild) { & "$PSScriptRoot/build.ps1" -Fixture -Engine $Engine }
 $app = Join-Path $build 'fixture-host/YabWindows.exe'
@@ -456,10 +466,21 @@ try {
     $env:YAB_WINDOWS_VERIFY_PRIVATE = if ($Private) { '1' } else { '0' }
     $env:YAB_WINDOWS_VERIFY_RECOVERY = if ($Recovery) { '1' } else { '0' }
     $env:YAB_WINDOWS_VERIFY_HOSTING = if ($Hosting) { '1' } else { '0' }
+    $env:YAB_WINDOWS_WEBVIEW2_CRX = if ($StorePackage) { $StorePackage } else { $null }
     $appDir = Split-Path $app -Parent
     $runtime = (Get-Content "$appDir/swift-runtime.txt" -Raw).Trim()
     $env:DOTNET_ROOT = (Get-Content "$appDir/dotnet-root.txt" -Raw).Trim()
     $env:Path = $runtime + ';' + (($env:Path -split ';' | Where-Object { $_ -notmatch '\\Swift\\Toolchains\\' }) -join ';')
+
+    if ($StorePackage) {
+        $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
+        $null = Wait-For 'the WebView2 extension fixture' { Test-Path "$evidence/store-pass.txt" }
+        if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(15000) -or $browser.ExitCode -ne 0) {
+            throw 'The WebView2 extension fixture did not close cleanly.'
+        }
+        Get-Content "$evidence/store-pass.txt"
+        return
+    }
 
     if ($Recovery) {
         $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru

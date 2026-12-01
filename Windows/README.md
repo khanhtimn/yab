@@ -86,6 +86,12 @@ For the native hosting matrix, run these commands in Windows PowerShell. Omit `-
 
 The matrix uses real pointer and keyboard input, desktop pixels, UI Automation, and loopback page observations. Each run writes `hosting-results.jsonl`, runtime versions, screenshots, and the native window tree. The verifier returns a failure status after recording the matrix if a check fails or a requested transition is incomplete. [Observed results](../docs/windows-hosting-comparison.md)
 
+For the WebView2 Store comparison, download the signed CRX to a test directory and pass the file directly to the verifier. The same run loads a separate, local unpacked control to check profile scope, enable, disable, and removal.
+
+    .\Windows\verify.ps1 -Engine webview2 -StorePackage <path-to-downloaded.crx>
+
+The verifier uses a fresh profile and writes its observations and the CRX SHA-256 to the evidence directory. [Store package source and comparison](../docs/windows-store-comparison.md)
+
 ### Trial results
 
 Verified on Windows 11 x64, build 26300. The two engines used the same Swift ABI version 1.

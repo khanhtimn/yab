@@ -24,11 +24,13 @@ public sealed partial class MainWindow : Window
     private bool sessionRefreshPending;
 
     internal MainWindow(PageEngine candidate, string dataRoot, SpaceMembership[]? spaces = null,
-                        string? fixtureOrigin = null, string? searchTemplate = null)
-        : this(candidate, dataRoot, new BrowserBridge(Guid.NewGuid(), spaces, searchTemplate), fixtureOrigin) { }
+                        string? fixtureOrigin = null, string? searchTemplate = null, bool enableBrowserExtensions = false)
+        : this(candidate, dataRoot, new BrowserBridge(Guid.NewGuid(), spaces, searchTemplate), fixtureOrigin,
+               enableBrowserExtensions: enableBrowserExtensions) { }
 
     internal MainWindow(PageEngine candidate, string dataRoot, BrowserBridge browser, string? fixtureOrigin = null,
-                        Action? openWindow = null, Action? openPrivateWindow = null, bool privateOnly = false)
+                        Action? openWindow = null, Action? openPrivateWindow = null, bool privateOnly = false,
+                        bool enableBrowserExtensions = false)
     {
         InitializeComponent();
         Directory.CreateDirectory(dataRoot);
@@ -46,7 +48,7 @@ public sealed partial class MainWindow : Window
         }
         engine = candidate switch
         {
-            PageEngine.WebView2 => new WebView2Engine(dataRoot),
+            PageEngine.WebView2 => new WebView2Engine(dataRoot, enableBrowserExtensions),
 #if YAB_FIXTURE
             PageEngine.Cef => new CefEngine(dataRoot, AppWindow, WinRT.Interop.WindowNative.GetWindowHandle(this),
                                             DispatcherQueue, fixtureOrigin),

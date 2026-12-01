@@ -31,13 +31,14 @@ internal interface ILivePage : IDisposable
 
 internal enum PageEngine { WebView2, Cef }
 
-internal sealed class WebView2Engine(string dataRoot) : IPageEngine
+internal sealed class WebView2Engine(string dataRoot, bool enableBrowserExtensions) : IPageEngine
 {
     private Task<CoreWebView2Environment>? environment;
 
     public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress, Action pageFocused)
     {
-        environment ??= CoreWebView2Environment.CreateWithOptionsAsync(null, dataRoot, new()).AsTask();
+        environment ??= CoreWebView2Environment.CreateWithOptionsAsync(null, dataRoot,
+            new() { AreBrowserExtensionsEnabled = enableBrowserExtensions }).AsTask();
         return new WebView2Page(environment, selection, observe, pageFocused);
     }
 }
@@ -148,6 +149,7 @@ internal sealed class WebView2Page(
     }
 
 #if YAB_FIXTURE
+    internal CoreWebView2Profile FixtureExtensionProfile => view.CoreWebView2.Profile;
     public string FixtureProfile => view.CoreWebView2.Profile.ProfileName;
     public string FixtureRuntime =>
         $"WebView2 {view.CoreWebView2.Environment.BrowserVersionString}; WinUI WebView2 composition control; " +
