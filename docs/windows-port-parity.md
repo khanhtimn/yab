@@ -27,6 +27,8 @@ The matrix names the outcomes to verify. The accepted Windows equivalents and re
 
 The engine or Windows may own the picker. The user must still be able to create and use passkeys with Windows Hello, a supported provider or phone, and a security key. Verify conditional suggestions and cancellation in the selected host. [Mac passkey behavior](../Sources/Fast/Passkeys.swift)
 
+The maintainer confirmed the full native picker checklist in WinUI WebView2 composition 158.0.4370.45 and the stock sandboxed Chrome-style CEF 158.0.6 child during the Windows service trials. Passkey creation and sign-in worked with Windows Hello, a supported provider or phone, and a security key. Conditional suggestions and picker cancellation also worked in both hosts. [Passkey comparison](https://github.com/khanhtimn/yab/issues/22)
+
 ## Apple Pay and protected playback
 
 For eligible Apple Pay checkout, use Apple's supported browser flow. The person scans a code and confirms on an iPhone or iPad. Verify that an eligible merchant offers the flow and completes checkout in the chosen Windows host. Merchant, device, and market availability still apply. [Apple Pay on the web](https://support.apple.com/en-us/102626)
