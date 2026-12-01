@@ -73,7 +73,7 @@ Run on an unlocked desktop, one fixture at a time.
     powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Engine webview2
     powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Engine cef
 
-The CEF build uses CMake 3.21 or newer. Set YAB_CMAKE to the executable path if CMake is outside PATH. The first build downloads the pinned stock CEF x64 minimal distribution and verifies its official checksum. CEF is available in the fixture build with a fresh profile and a loopback-only origin. This trial uses software rendering with DirectComposition disabled so the separate DevTools window paints. The CEF sandbox bootstrap is out of scope for the fixture.
+The CEF build uses CMake 3.21 or newer. Set YAB_CMAKE to the executable path if CMake is outside PATH. The first build downloads the pinned stock CEF x64 minimal distribution and verifies its official checksum. The ordinary CEF verifier uses a fresh profile and a loopback-only origin, without the sandbox bootstrap. It uses software rendering with DirectComposition disabled so the separate DevTools window paints.
 
 Both runs start the same WinUI shell and local HTTP fixture. The verifier types an address, follows an in-page link, checks cookie and local storage across shared and independent website profiles, delivers a retired surface's completion after its replacement, and exercises Ctrl+L and Escape from a real webpage input. The runtime log records the actual version and hosting mode, the Swift libraries, and the named C ABI exports.
 
@@ -124,7 +124,7 @@ On Windows 11 x64 build 26300, CEF 158.0.6 rendered `chrome://extensions/` and t
 
 On the Chrome-style child, `CanExecuteChromeCommand` returned `false` for `IDC_MANAGE_EXTENSIONS`, `IDC_EXTENSIONS_SUBMENU`, and `IDC_EXTENSIONS_SUBMENU_VISIT_CHROME_WEB_STORE` at creation. Direct navigation reaches both the Store and the management page. The child provides no verified way to open the extension action or anchor its popup. [Issue #19](https://github.com/khanhtimn/yab/issues/19)
 
-Run `./Windows/build.ps1 -CefStoreTrial -Run` to start an interactive trial with a fresh profile. Paste the signed item's HTTPS Store URL into Address. Use `chrome://extensions/` in Address to open management in the current Space's website profile. The next proof is to refuse and accept the real Store consent dialog in this host, check its window ownership, then try enable, disable, and removal. An action or popup test needs a supported invocation path in the same child before it can count as evidence for this host.
+Run `./Windows/build.ps1 -CefStoreTrial -Run` to start an interactive trial with a fresh profile under Windows temp. This keeps Chromium's unpack directory and its destination profile on the same volume. Paste the signed item's HTTPS Store URL into Address. Use `chrome://extensions/` to open management in the current Space's website profile, or a loopback address to check page focus and extension actions. Close the trial before reopening its printed evidence directory with `-CefStoreTrial -Run -CefStoreEvidence <directory>`. This reuses the two test profile identities for restart-dependent settings. [Observed Store lifecycle and remaining gaps](../docs/windows-store-comparison.md)
 
 ## Swift ABI
 

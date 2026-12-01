@@ -9,6 +9,7 @@ internal static partial class CefStoreTrial
 {
     private const string ExtensionsUrl = "chrome://extensions/";
     private const uint WmClose = 0x0010;
+    private sealed record TrialSpaces(Guid Work, Guid Separate);
 
     internal static MainWindow Launch()
     {
@@ -18,9 +19,24 @@ internal static partial class CefStoreTrial
         if (string.IsNullOrEmpty(evidence) || !Path.IsPathFullyQualified(evidence))
             throw new InvalidOperationException("The CEF Store trial requires an absolute evidence path.");
 
+        var spaceFile = Path.Combine(evidence, "store-spaces.json");
+        TrialSpaces spaces;
+        if (File.Exists(spaceFile))
+        {
+            spaces = JsonSerializer.Deserialize<TrialSpaces>(File.ReadAllText(spaceFile))
+                ?? throw new InvalidOperationException("The Store trial Space IDs are missing.");
+        }
+        else
+        {
+            spaces = new(Guid.NewGuid(), Guid.NewGuid());
+            File.WriteAllText(spaceFile, JsonSerializer.Serialize(spaces));
+        }
+        if (spaces.Work == Guid.Empty || spaces.Separate == Guid.Empty || spaces.Work == spaces.Separate)
+            throw new InvalidOperationException("The Store trial requires two distinct Space IDs.");
+
         var window = new MainWindow(PageEngine.Cef, Path.Combine(evidence, "profile"), [
-            new(Guid.NewGuid(), true, Name: "Work"),
-            new(Guid.NewGuid(), true, Name: "Separate"),
+            new(spaces.Work, true, Name: "Work"),
+            new(spaces.Separate, true, Name: "Separate"),
         ]);
         window.Activate();
         _ = RecordRuntimeAsync(window, evidence);

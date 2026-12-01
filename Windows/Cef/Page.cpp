@@ -67,7 +67,9 @@ bool AllowsNavigation(const CefString& url, const CefString& fixtureOrigin) {
 #ifdef CEF_USE_BOOTSTRAP
     if (fixtureOrigin.empty()) {
         const auto address = url.ToWString();
-        return Origin(url) == L"https://chromewebstore.google.com/" || address == L"chrome://extensions/" ||
+        const auto origin = Origin(url).ToWString();
+        return origin == L"https://chromewebstore.google.com/" || origin == L"http://127.0.0.1/" ||
+            origin.starts_with(L"http://127.0.0.1:") || address == L"chrome://extensions/" ||
             address.starts_with(L"chrome://extensions/?") || address.starts_with(L"chrome-extension://");
     }
 #endif

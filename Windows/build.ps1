@@ -2,12 +2,16 @@ param(
     [switch]$Test,
     [switch]$Fixture,
     [switch]$CefStoreTrial,
+    [string]$CefStoreEvidence,
     [switch]$Run,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2',
     [string]$SwiftVersion = '6.4.3'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($CefStoreEvidence -and (!$CefStoreTrial -or !$Run)) {
+    throw 'Use -CefStoreEvidence with -CefStoreTrial -Run to reopen a Store trial.'
+}
 if ($CefStoreTrial) {
     $Fixture = $true
     $Engine = 'cef'
@@ -77,8 +81,16 @@ if ($Run) {
     $executable = 'YabWindows.exe'
     if ($CefStoreTrial) {
         $executable = 'YabCef.exe'
-        $env:YAB_CEF_STORE_ROOT = Join-Path $build "cef-store-$([Guid]::NewGuid().ToString('N'))"
-        New-Item -ItemType Directory $env:YAB_CEF_STORE_ROOT | Out-Null
+        if ($CefStoreEvidence) {
+            $env:YAB_CEF_STORE_ROOT = (Resolve-Path -LiteralPath $CefStoreEvidence).Path
+            if (!(Test-Path -LiteralPath (Join-Path $env:YAB_CEF_STORE_ROOT 'store-spaces.json') -PathType Leaf)) {
+                throw 'The requested directory is missing the Store trial Space IDs.'
+            }
+        } else {
+            # Chromium moves the unpacked CRX from its temp directory into the profile.
+            $env:YAB_CEF_STORE_ROOT = Join-Path ([IO.Path]::GetTempPath()) "yab-cef-store-$([Guid]::NewGuid().ToString('N'))"
+            New-Item -ItemType Directory $env:YAB_CEF_STORE_ROOT | Out-Null
+        }
         Write-Output "CEF Store trial evidence $env:YAB_CEF_STORE_ROOT"
     }
     Start-Process -FilePath "$appDir/$executable" -WorkingDirectory $appDir

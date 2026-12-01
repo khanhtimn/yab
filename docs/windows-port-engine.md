@@ -1,6 +1,6 @@
 # Windows engine and hosting decision plan
 
-The release needs an engine and hosting mode that satisfy the accepted parity outcomes in the same product. The prototype exercised the native WinUI shell with WebView2 and exercised signed extensions in a separate stock Chrome-style CEF sample. The maintainer approved designing against the shared engine contract while collecting the evidence below. The production engine decision remains open. [Parity matrix](windows-port-parity.md) · [Windows trial verdict](https://github.com/khanhtimn/yab/issues/6#issuecomment-7230411000)
+The release needs an engine and hosting mode that satisfy the accepted parity outcomes in the same product. The prototype exercised the native WinUI shell with WebView2 and exercised signed extensions in a separate stock Chrome-style CEF sample. The maintainer approved designing against the shared engine contract while collecting the evidence below. The production engine decision remains open. [Parity matrix](windows-port-parity.md) · [Windows trial verdict](https://github.com/khanhtimn/yab/issues/6#issuecomment-7230411000) · [Native hosting results](windows-hosting-comparison.md) · [Signed Store results](windows-store-comparison.md)
 
 ## Candidate hosting paths
 

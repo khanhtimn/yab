@@ -8,9 +8,26 @@ The WinUI development host ran WebView2 Runtime 158.0.4370.45 with SDK 1.0.3719.
 
 The positive control was a separate unpacked MV3 extension with a loopback-only content script. It ran in the originating Space and the second Space sharing its website profile. It stayed absent in an independent regular profile and an independently named InPrivate profile. Disabling stopped the script on the next document, re-enabling restored it, and removal restored the original extension list and stopped the script. This demonstrates the local profile-scoped API.
 
+## Sandboxed stock CEF in WinUI
+
+Stock CEF 158.0.6 with Chromium 158.0.8127.89 ran its Chrome-style child in the WinUI page slot. The stock bootstrap supplied the sandbox broker, rejected `--no-sandbox`, and produced restricted renderer tokens at untrusted integrity. GPU and DirectComposition were disabled. [Bootstrap probe](../Windows/Tests/cef-store.test.ps1)
+
+| Case | Result in the WinUI host |
+| --- | --- |
+| Refuse consent | The live Store opened Chromium's permission dialog with the WinUI HWND as its root owner. Cancel returned the listing to Add to Chrome. The extensions manager stayed empty. Chromium logged that the user canceled. |
+| Approve and install | Add extension installed `2026.1124.1811`. The listing switched to Remove from Chrome, the manager showed the item on, and Chromium recorded `from_webstore: true`. The install also opened a separate Chromium New Tab window with an independent root owner. |
+| Profile and enable state | The Work Space's manager toggled the extension off and on. The Separate Space's independently named regular profile had no installed copy. |
+| Extension action or popup | The three tested Chrome extension and Store commands were unavailable on the child. Chromium accepted Ctrl+Shift+Y as the extension's action shortcut, but pressing it in a focused loopback input produced no extension popup. Action ownership is still unverified. |
+| Private opt-in | Allow in Incognito switched on and remained set in the Work profile after restart. The signed extension remained installed in Work. The extension manager did not render in the independent private tab. This trial did not establish that the flag grants extension access to Yab's standalone private context. |
+| Update and removal | The built-in Update button completed and the signed version stayed at `2026.1124.1811`. The removal confirmation cleared the item from Work. |
+
+The first approved install downloaded the CRX but Chromium failed to move the unpacked directory from C: into a profile on D:. The successful run used a fresh profile on the same volume as Chromium's temporary directory. The interactive launcher now defaults to a fresh directory under Windows temp.
+
 ## Signed update input
 
-Google's update endpoint returned `noupdate` for the recorded fixture version. A controlled expanded-grant trial requires a Store-published predecessor and a newer Store-signed version of the same extension with additional required permissions. A local unpacked reinstall exercises the public WebView2 API and provides no evidence about approval of expanded grants in a signed update. [Chrome Web Store publishing](https://developer.chrome.com/docs/webstore/publish) · [Extension permission warnings](https://developer.chrome.com/docs/extensions/develop/concepts/permission-warnings)
+Google's update endpoint returned `noupdate` for the recorded fixture version. A controlled expanded-grant trial requires a Store-published predecessor and a newer Store-signed version of the same extension with additional required permissions. Expanded-grant approval remains unverified in both candidates. [Chrome Web Store publishing](https://developer.chrome.com/docs/webstore/publish) · [Extension permission warnings](https://developer.chrome.com/docs/extensions/develop/concepts/permission-warnings)
+
+CEF demonstrated the signed install and management path in this shell. Its action and private-profile integration still require evidence for the release decision. WebView2's unpacked API covers a narrower lifecycle and lacks a signed Store installation entry point. [Engine decision](https://github.com/khanhtimn/yab/issues/7)
 
 ## Reproduce the WebView2 comparison
 
