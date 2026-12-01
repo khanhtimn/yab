@@ -1,16 +1,18 @@
 # Windows licensed playback comparison
 
-WebView2 decoded a public Widevine sample with video and audio. Stock CEF decoded the clear control and rejected both public encrypted samples. This comparison keeps those results separate from Netflix, Disney+, and Apple TV service acceptance. [Issue #20](https://github.com/khanhtimn/yab/issues/20)
+WebView2 decoded a public Widevine sample with video and audio. A signed-in Apple TV episode attempt in the same host produced neither visible video nor audible audio. Stock CEF decoded the clear control and rejected both public encrypted samples. [Issue #20](https://github.com/khanhtimn/yab/issues/20)
 
-## Service reachability
+## Streaming services
 
-The Windows 11 x64 test host reached the public sites in fresh profiles. The sandboxed CEF service probes confirmed a committed document on each requested service origin. The WebView2 run also identified the public landing or regional error below.
+The Windows 11 x64 test host reached the public sites in fresh profiles. The sandboxed CEF probes confirmed a committed document on each requested service origin. Signed-in playback in CEF remains unverified for all three services.
 
-| Service | Initial WebView2 observation |
+| Service | WebView2 composition 158.0.4370.45 |
 | --- | --- |
-| Netflix | Loaded the Vietnam landing page. Playback requires a signed-in entitled account. |
+| Netflix | Loaded the Vietnam landing page. An entitled login was unavailable for playback testing. |
 | Disney+ | Displayed “Sorry, Disney+ is not available in your region.” |
-| Apple TV | Loaded “Browse Apple TV Shows and Movies.” An instrumented fresh profile is available for the signed-in playback check. Licensed playback is pending. |
+| Apple TV | The tester signed in and started an episode. They saw no video and heard no audio. |
+
+The Apple TV observer captured an initial video element and one active sample. At the active sample the media element had attached keys, reported 1.10 seconds of media time, and counted eight decoded video frames and 403 decoded audio bytes. WebView2 never reported document audio. The observer captured no media element error or key-system identifier, and the decoder counters provide no evidence of sustained video presentation or audible playback.
 
 ## Public media
 
