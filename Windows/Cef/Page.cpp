@@ -23,7 +23,7 @@ Mode mode = Mode::Default;  // Set before CEF starts its threads, read-only afte
 
 enum class Event : int {
     Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused, OpenLink,
-    RendererFailed, DevToolsResult
+    RendererFailed, DevToolsResult, HistoryChanged
 };
 using Callback = void (*)(uint64_t page, Event event, uint64_t id, const wchar_t* text, const wchar_t* title);
 std::atomic<int> openPages = 0;
@@ -244,6 +244,11 @@ public:
         Emit(Event::Started, navigation_, url_);
     }
 
+    void OnLoadingStateChange(CefRefPtr<CefBrowser>, bool, bool canGoBack, bool canGoForward) override {
+        if (!closing_ && !rendererFailed_)
+            Emit(Event::HistoryChanged, (canGoBack ? 1 : 0) | (canGoForward ? 2 : 0));
+    }
+
     void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int status) override {
         if (!Matches(frame, frame->GetURL()))
             return;
@@ -332,6 +337,20 @@ public:
             url_.clear();
             browser_->Reload();
         }
+    }
+
+    void GoHistory(int direction) {
+        if (!browser_ || closing_ || rendererFailed_)
+            return;
+        const bool back = direction < 0;
+        if (!(back ? browser_->CanGoBack() : browser_->CanGoForward()))
+            return;
+        hasDocument_ = false;
+        url_.clear();
+        if (back)
+            browser_->GoBack();
+        else
+            browser_->GoForward();
     }
 
     void SetSelectedForInspection(bool selected) { selectedForInspection_ = selected; }
@@ -484,6 +503,10 @@ EXPORT void yab_cef_focus(Page* page) {
 
 EXPORT void yab_cef_reload(Page* page) {
     CefPostTask(TID_UI, base::BindOnce(&Page::Reload, CefRefPtr<Page>(page)));
+}
+
+EXPORT void yab_cef_go_history(Page* page, int direction) {
+    CefPostTask(TID_UI, base::BindOnce(&Page::GoHistory, CefRefPtr<Page>(page), direction));
 }
 
 EXPORT void yab_cef_set_selected_for_inspection(Page* page, int selected) {

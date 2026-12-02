@@ -1,5 +1,7 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -21,6 +23,14 @@ public sealed class FieldRow
     internal BrowserOffer Offer { get; }
     public string Title { get; }
     public string? Annotation { get; }
+    public string Glyph => Offer.Kind switch
+    {
+        "command" when Offer.Command?.ID == "fullScreen" => "\uE740",
+        "command" => "\uE756",
+        "history" => "\uE81C",
+        "search" => "\uE721",
+        _ => "\uE774",
+    };
 }
 
 public sealed partial class MainWindow
@@ -36,25 +46,28 @@ public sealed partial class MainWindow
         AddressBox.TextCompositionStarted += (_, _) =>
         {
             composingAddress = true;
-            CloseOffers();
+            ClearOfferRows();
         };
         AddressBox.TextCompositionEnded += (_, _) =>
         {
             composingAddress = false;
-            DispatcherQueue.TryEnqueue(RefreshOffers);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                DismissUnfocusedAddress();
+                RefreshOffers();
+            });
         };
         AddressBox.LosingFocus += (_, args) =>
         {
             if (OfferPopup.IsOpen && !IsOfferTarget(args.NewFocusedElement as DependencyObject))
-                CloseOffers();
+                DispatcherQueue.TryEnqueue(DismissUnfocusedAddress);
         };
-        AddressBox.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(RevertAbandonedAddress);
-        OfferPopup.Closed += (_, _) => DispatcherQueue.TryEnqueue(RevertAbandonedAddress);
-        AppWindow.Changed += (_, args) =>
-        {
-            if (args.DidPresenterChange && OfferPopup.IsOpen)
-                RefreshOffers();
-        };
+        OfferPopup.Opened += (_, _) => FocusAddressEditor();
+        Root.SizeChanged += (_, _) => { if (OfferPopup.IsOpen) PositionAddress(); };
+        PagePanel.SizeChanged += (_, _) => { if (OfferPopup.IsOpen) PositionAddress(); };
+        var addressShortcut = new KeyboardAccelerator { Key = VirtualKey.L, Modifiers = VirtualKeyModifiers.Control };
+        addressShortcut.Invoked += (_, args) => args.Handled = OpenAddress();
+        Root.KeyboardAccelerators.Add(addressShortcut);
         AddFieldShortcut(VirtualKey.R, VirtualKeyModifiers.Control, "refresh");
         AddFieldShortcut(VirtualKey.F11, VirtualKeyModifiers.None, "full screen");
         AddFieldShortcut(VirtualKey.T, VirtualKeyModifiers.Control, "new tab");
@@ -66,13 +79,19 @@ public sealed partial class MainWindow
 
     private void AddFieldShortcut(VirtualKey key, VirtualKeyModifiers modifiers, string command)
     {
+        Root.KeyboardAccelerators.Add(CreateFieldShortcut(key, modifiers, command));
+        CommandPanel.KeyboardAccelerators.Add(CreateFieldShortcut(key, modifiers, command));
+    }
+
+    private KeyboardAccelerator CreateFieldShortcut(VirtualKey key, VirtualKeyModifiers modifiers, string command)
+    {
         var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
         accelerator.Invoked += (_, args) =>
         {
             if (!closed && !presenting && !composingAddress && RunExactCommand(command))
                 args.Handled = true;
         };
-        Root.KeyboardAccelerators.Add(accelerator);
+        return accelerator;
     }
 
     private void SetCommittedAddress(string? url)
@@ -81,73 +100,106 @@ public sealed partial class MainWindow
         editingAddress = false;
         committedAddress = url ?? "";
         AddressBox.Text = committedAddress;
+        var label = Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            ? uri.Authority : url;
+        AddressLabel.Text = label ?? "Search or enter address";
+        AutomationProperties.SetHelpText(AddressButton, committedAddress);
+        ToolTipService.SetToolTip(AddressButton, url);
     }
 
     private void OnAddressTextChanged(object sender, TextChangedEventArgs args)
     {
-        if (closed || !AddressBox.IsEnabled)
+        if (closed || !OfferPopup.IsOpen || !AddressBox.IsEnabled)
             return;
         if (AddressBox.Text == committedAddress)
         {
             editingAddress = false;
-            CloseOffers();
+            ClearOfferRows();
             return;
         }
         editingAddress = true;
         RefreshOffers();
     }
 
-    private void RevertAbandonedAddress()
+    private void DismissUnfocusedAddress()
     {
-        if (!closed && editingAddress && !composingAddress && !OfferPopup.IsOpen &&
-            AddressBox.FocusState == FocusState.Unfocused)
-            SetCommittedAddress(browser.ReadUpdate().Selection.Url);
+        if (!closed && OfferPopup.IsOpen && !composingAddress && Root.XamlRoot is { } root &&
+            !IsOfferTarget(FocusManager.GetFocusedElement(root) as DependencyObject))
+            SetCommittedAddress(committedAddress);
     }
 
     private bool IsOfferTarget(DependencyObject? element)
     {
         while (element is not null)
         {
-            if (element == OfferList)
+            if (element == CommandPanel)
                 return true;
             element = VisualTreeHelper.GetParent(element);
         }
         return false;
     }
 
-    private void OnAddressSizeChanged(object sender, SizeChangedEventArgs args)
+    private void OnOpenAddressClicked(object sender, RoutedEventArgs args) => OpenAddress();
+
+    private bool OpenAddress()
     {
+        if (closed || presenting || !AddressBox.IsEnabled)
+            return false;
         if (OfferPopup.IsOpen)
-            PositionOffers();
+            FocusAddressEditor();
+        else
+        {
+            PositionAddress();
+            OfferPopup.IsOpen = true;
+        }
+        return true;
     }
 
-    private void PositionOffers()
+    private void FocusAddressEditor()
     {
-        var point = AddressBox.TransformToVisual(Root).TransformPoint(new(0, AddressBox.ActualHeight));
-        OfferPopup.HorizontalOffset = point.X;
-        OfferPopup.VerticalOffset = point.Y + 4;
-        OfferList.Width = Math.Max(0, Math.Min(490, AddressBox.ActualWidth - 10));
+        if (OfferPopup.IsOpen && AddressBox.Focus(FocusState.Programmatic))
+            AddressBox.SelectAll();
+    }
+
+    private void PositionAddress()
+    {
+        var pageLeft = Sidebar.ActualWidth;
+        var pageWidth = Root.ActualWidth - pageLeft;
+        CommandPanel.Width = Math.Clamp(Root.ActualWidth - 40, 180, 490);
+        var outerWidth = CommandPanel.Width + 16;
+        OfferPopup.HorizontalOffset = Math.Clamp(pageLeft + (pageWidth - outerWidth) / 2,
+            8, Math.Max(8, Root.ActualWidth - outerWidth - 8));
+        OfferPopup.VerticalOffset = Math.Clamp(Root.ActualHeight * 0.15, 14, 112);
+        OfferList.MaxHeight = Math.Max(0, Math.Min(280, Root.ActualHeight - OfferPopup.VerticalOffset - 62));
     }
 
     private void RefreshOffers()
     {
-        if (closed || !editingAddress || composingAddress || !AddressBox.IsEnabled)
+        if (closed || !OfferPopup.IsOpen || !editingAddress || composingAddress || !AddressBox.IsEnabled)
             return;
+        var selected = OfferList.SelectedItem as FieldRow;
         fieldRows = ReadFieldRows(AddressBox.Text);
         if (fieldRows.Length == 0)
         {
-            CloseOffers();
+            ClearOfferRows();
             return;
         }
         OfferList.ItemsSource = fieldRows;
-        OfferList.SelectedIndex = -1;
-        PositionOffers();
-        OfferPopup.IsOpen = true;
+        OfferList.SelectedIndex = selected is not null && selected.Context.Text == AddressBox.Text
+            ? Array.FindIndex(fieldRows, row => row.Offer == selected.Offer) : -1;
+        OfferList.Visibility = Visibility.Visible;
     }
 
     private void CloseOffers()
     {
         OfferPopup.IsOpen = false;
+        composingAddress = false;
+        ClearOfferRows();
+    }
+
+    private void ClearOfferRows()
+    {
+        OfferList.Visibility = Visibility.Collapsed;
         OfferList.ItemsSource = null;
         fieldRows = [];
     }
@@ -328,6 +380,14 @@ public sealed partial class MainWindow
                     ? fieldRows.Length - 1
                     : Math.Clamp(current + step, 0, fieldRows.Length - 1);
                 OfferList.ScrollIntoView(OfferList.SelectedItem);
+                if (OfferList.SelectedItem is FieldRow selected)
+                {
+                    var announcement = selected.Annotation is { Length: > 0 } annotation
+                        ? $"{selected.Title}, {annotation}" : selected.Title;
+                    FrameworkElementAutomationPeer.CreatePeerForElement(AddressBox)?.RaiseNotificationEvent(
+                        AutomationNotificationKind.ActionCompleted, AutomationNotificationProcessing.MostRecent,
+                        announcement, "AddressOffer");
+                }
                 args.Handled = true;
                 break;
         }

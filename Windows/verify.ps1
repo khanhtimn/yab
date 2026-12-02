@@ -242,11 +242,27 @@ function Send-FixtureKeys([string]$Keys) {
     [Windows.Forms.SendKeys]::SendWait($Keys)
 }
 
-function Focus-Address {
-    $bounds = $field.Current.BoundingRectangle
-    [void][FixtureDesktop]::Click($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),
-        [int]($bounds.Top + $bounds.Height / 2))
-    $null = Wait-For 'Address has keyboard focus' { $field.Current.HasKeyboardFocus }
+function Get-AddressEditor {
+    $condition = [Windows.Automation.PropertyCondition]::new(
+        [Windows.Automation.AutomationElement]::AutomationIdProperty, 'Address')
+    $window.FindAll([Windows.Automation.TreeScope]::Descendants, $condition) |
+        Where-Object { $_.Current.IsEnabled -and !$_.Current.IsOffscreen } | Select-Object -First 1
+}
+
+function Focus-Address([bool]$Topmost = $true) {
+    $editor = Get-AddressEditor
+    if (!$editor -or !$editor.Current.HasKeyboardFocus) {
+        $handle = [IntPtr]$window.Current.NativeWindowHandle
+        $target = if ($editor) { $editor } else { Find-VisibleControl 'OpenAddress' }
+        $bounds = $target.Current.BoundingRectangle
+        [void][FixtureDesktop]::Click($handle, [int]($bounds.Left + $bounds.Width / 2),
+            [int]($bounds.Top + $bounds.Height / 2), $true, $false, $Topmost)
+    }
+    $script:field = Wait-For 'Address has keyboard focus' {
+        $focused = Get-AddressEditor
+        if ($focused -and $focused.Current.HasKeyboardFocus) { $focused }
+    }
+    $script:value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
 }
 
 function Find-VisibleControl([string]$Value, [switch]$ByName, [string]$Type) {
@@ -376,8 +392,6 @@ function Invoke-SessionControls {
     $pin = Read-SessionStage 'session-pin'
     $browser.Refresh()
     $window = [Windows.Automation.AutomationElement]::FromHandle($browser.MainWindowHandle)
-    $field = Find-VisibleControl 'Address'
-    $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
     Open-FixtureContext (Find-VisibleControl "Tab-$pin")
     Invoke-NativeControl (Find-VisibleControl 'Pin Tab' -ByName -Type 'MenuItem')
     $null = Read-SessionStage 'session-keep'
@@ -403,10 +417,10 @@ function Invoke-PrivateControls {
     $mainHandle = [IntPtr]([long](Read-SessionStage 'private-open-root'))
     $browser.Refresh()
     $window = [Windows.Automation.AutomationElement]::FromHandle($mainHandle)
-    $field = Find-VisibleControl 'Address'
     Invoke-NativeControl (Find-VisibleControl 'SpaceOptions')
     Invoke-NativeControl (Find-VisibleControl 'NewPrivateTabMenuItem')
     $rootTab = Read-SessionStage 'private-related-control'
+    Focus-Address
     if ($field.Current.Name -ne 'Private address') { throw 'The private tab must identify its Address field.' }
     Open-FixtureContext (Find-VisibleControl "Tab-$rootTab")
     Invoke-NativeControl (Find-VisibleControl 'New Related Private Tab' -ByName -Type 'MenuItem')
@@ -431,10 +445,7 @@ function Invoke-PrivateControls {
         $privateFrame = Get-Content "$evidence/private-window-close.ready"
         $privateHandle = [IntPtr]([long]$privateFrame[0])
         $window = [Windows.Automation.AutomationElement]::FromHandle($privateHandle)
-        $field = Find-VisibleControl 'Address'
-        $bounds = $field.Current.BoundingRectangle
-        [void][FixtureDesktop]::Click($privateHandle, [int]($bounds.Left + $bounds.Width / 2),
-            [int]($bounds.Top + $bounds.Height / 2))
+        Focus-Address
         $null = Wait-For 'private window focus' {
             $field.Current.HasKeyboardFocus -and [FixtureDesktop]::OwnsForeground($privateHandle)
         }
@@ -490,7 +501,6 @@ try {
                 $request = Get-Content "$evidence/$stage-request.ready"
                 $browser.Refresh()
                 $window = [Windows.Automation.AutomationElement]::FromHandle([IntPtr]([long]$request[0]))
-                $field = Find-VisibleControl 'Address'
                 if ($stage -eq 'devtools-before') {
                     Open-FixtureContext (Find-VisibleControl "Tab-$($request[1])")
                     Invoke-NativeControl (Find-VisibleControl 'DeveloperToolsMenuItem')
@@ -592,27 +602,19 @@ try {
             [Windows.Automation.AutomationElement]::FromHandle($browser.MainWindowHandle)
         }
     }
-    $field = Wait-For 'enabled Address field' {
-        $condition = [Windows.Automation.PropertyCondition]::new(
-            [Windows.Automation.AutomationElement]::AutomationIdProperty, 'Address')
-        $element = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $condition)
-        if ($element -and $element.Current.IsEnabled) { $element }
-    }
     if ($Hosting) {
         Invoke-HostingMatrix -Captures $HostingCapture
         return
     }
-    $bounds = $field.Current.BoundingRectangle
-    [void][FixtureDesktop]::Click($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),
-        [int]($bounds.Top + $bounds.Height / 2))
-    $null = Wait-For 'fixture keyboard focus' { [FixtureDesktop]::GetForegroundWindow() -eq $browser.MainWindowHandle }
-    $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    Focus-Address
     $typed = "127.0.0.1:$port/profile.html?mode=write"
     $value.SetValue($typed)
     Send-FixtureKeys '{ENTER}'
 
     $null = Wait-For 'typed fixture navigation and website state' { Test-Path "$evidence/work.ready" }
-    if ($value.Current.Value -ne "http://$typed") { throw 'The Address field did not show the committed URL.' }
+    if ((Find-VisibleControl 'OpenAddress').Current.HelpText -ne "http://$typed") {
+        throw 'The address button did not expose the committed URL.'
+    }
     [FixtureDesktop]::DescribeWindows($browser.MainWindowHandle) | Set-Content "$evidence/windows.txt"
     $point = Get-Content "$evidence/paint.ready"
     $null = Wait-For 'visible fixture pixels' {
@@ -638,11 +640,8 @@ try {
     $null = Wait-For 'Ctrl+L result' {
         (Test-Path "$evidence/address-focus.ready") -or (Test-Path "$evidence/click-address.ready")
     }
-    if (Test-Path "$evidence/click-address.ready") {
-        [void][FixtureDesktop]::Click($browser.MainWindowHandle, [int]($bounds.Left + $bounds.Width / 2),
-            [int]($bounds.Top + $bounds.Height / 2))
-    }
-    $null = Wait-For 'Address has keyboard focus' { $field.Current.HasKeyboardFocus }
+    if (Test-Path "$evidence/click-address.ready") { Focus-Address }
+    $null = Wait-For 'Address has keyboard focus' { (Get-AddressEditor).Current.HasKeyboardFocus }
     Save-Window $browser.MainWindowHandle 'address-focus'
     Send-FixtureKeys '{ESC}'
     $null = Wait-For 'original webpage input to regain focus' { Test-Path "$evidence/page-return.ready" }

@@ -38,12 +38,14 @@ public sealed partial class MainWindow
     private void SetControlsEnabled(bool enabled)
     {
         AddressBox.IsEnabled = enabled;
+        AddressButton.IsEnabled = enabled;
         SpacePicker.IsEnabled = enabled;
         NewSpaceButton.IsEnabled = enabled;
         SpaceOptions.IsEnabled = enabled;
         DeleteSpaceMenuItem.IsEnabled = enabled && presented?.Rows.Length > 1;
         NewTabButton.IsEnabled = enabled;
-        UndoMoveButton.IsEnabled = enabled && presented?.CanUndoMove == true;
+        UpdateUndoMove();
+        RefreshNavigationButtons();
         foreach (var button in TabRow.Children.OfType<ToggleButton>())
             button.IsEnabled = enabled;
     }
@@ -76,12 +78,12 @@ public sealed partial class MainWindow
                 if (lastSection is int section && section != item.Section)
                     TabRow.Children.Add(new Border
                     {
-                        Width = 1, Margin = new Thickness(2, 5, 2, 5),
+                        Height = 1, Margin = new Thickness(6, 4, 6, 4),
                         Background = AddressBox.BorderBrush,
                     });
                 lastSection = item.Section;
                 var button = item.IsFolder ? MakeFolderButton(item.ID) : MakeTabButton(item.ID);
-                button.Margin = new Thickness(item.Depth == 0 ? 0 : 6, 0, 0, 0);
+                button.Margin = new Thickness(item.Depth * 12, 0, 0, 0);
                 TabRow.Children.Add(button);
             }
         }
@@ -110,11 +112,21 @@ public sealed partial class MainWindow
                     button.ClearValue(Control.BorderBrushProperty);
                 button.IsChecked = item.ID == row.SelectedTabID;
             }
-            if (!Equals(button.Content, label))
-                button.Content = label;
+            if (button.Content is TextBlock current)
+                current.Text = label;
+            else
+                button.Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis };
             button.IsEnabled = SpacePicker.IsEnabled;
         }
-        UndoMoveButton.IsEnabled = SpacePicker.IsEnabled && snapshot.CanUndoMove;
+        UpdateUndoMove();
+    }
+
+    private void UpdateUndoMove()
+    {
+        var canUndo = presented?.CanUndoMove == true;
+        UndoMoveButton.Visibility = canUndo && SidebarTabs.Visibility == Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
+        UndoMoveButton.IsEnabled = SpacePicker.IsEnabled && canUndo;
     }
 
     private static string TabLabel(BrowserTab tab) =>
@@ -123,7 +135,7 @@ public sealed partial class MainWindow
 
     private ToggleButton MakeTabButton(Guid tabID)
     {
-        var button = new ToggleButton { Tag = tabID, MaxWidth = 190 };
+        var button = new ToggleButton { Tag = tabID, Style = (Style)Root.Resources["SidebarTabButton"] };
         AutomationProperties.SetAutomationId(button, $"Tab-{tabID:D}");
         button.Click += async (_, _) => await RunWindowCommand(() => browser.SelectTab(tabID));
         button.ContextFlyout = MakeTabMenu(tabID, placement: true);
@@ -221,7 +233,7 @@ public sealed partial class MainWindow
     {
         await RunWindowCommand(browser.NewTab);
         if (!closed)
-            AddressBox.Focus(FocusState.Programmatic);
+            OpenAddress();
     }
 
     private async void OnUndoMoveClicked(object sender, RoutedEventArgs args) =>

@@ -45,6 +45,7 @@ public sealed partial class MainWindow : Window
             Title = "Yab Dev (Private)";
             SpaceControls.Visibility = Visibility.Collapsed;
             AutomationProperties.SetName(NewTabButton, "New Private Tab");
+            NewTabLabel.Text = "New Private Tab";
         }
 #if YAB_MEDIA_TRIAL
         var allowFixtureAutoplay = fixtureOrigin is not null;
@@ -118,7 +119,7 @@ public sealed partial class MainWindow : Window
         {
             await ShowAsync(browser.ReadUpdate());
             if (IsPrivateOnly && !closed)
-                AddressBox.Focus(FocusState.Programmatic);
+                OpenAddress();
         }
         catch (Exception) when (closed) { }
         catch (Exception error)
@@ -252,7 +253,8 @@ public sealed partial class MainWindow : Window
     private async Task<ILivePage> OpenPageAsync(BrowserSelection selection, int index, int count)
     {
         var key = selection.Surface;
-        var live = engine.Create(selection, Receive, () => FocusAddressFromPage(key), () => SelectFocusedPane(key));
+        var live = engine.Create(selection, Receive, () => FocusAddressFromPage(key), () => SelectFocusedPane(key),
+            () => { if (key == surface) RefreshNavigationButtons(); });
         pages.Add(key, live);
         PagePanel.Children.Add(live.View);
         PlacePage(live, index, count);
@@ -290,8 +292,7 @@ public sealed partial class MainWindow : Window
             return;
         SelectFocusedPane(key);
         SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
-        if (AddressBox.Focus(FocusState.Programmatic))
-            AddressBox.SelectAll();
+        OpenAddress();
     }
 
     private void RetirePage(PageSurface key)

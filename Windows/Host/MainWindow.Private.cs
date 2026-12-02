@@ -11,7 +11,7 @@ public sealed partial class MainWindow
     {
         var isPrivate = IsPrivateOnly || selected?.Privacy == BrowserTabPrivacy.Private;
         PrivateBadge.Visibility = isPrivate ? Visibility.Visible : Visibility.Collapsed;
-        AddressBox.PlaceholderText = isPrivate ? "Enter a web address" : "";
+        AddressBox.PlaceholderText = isPrivate ? "Enter a web address" : "Search or enter address";
         AutomationProperties.SetName(AddressBox, isPrivate ? "Private address" : "Address");
     }
 
@@ -19,7 +19,7 @@ public sealed partial class MainWindow
     {
         await RunWindowCommand(() => source is null ? browser.NewPrivateTab() : browser.OpenRelatedPrivateTab(source));
         if (!closed)
-            AddressBox.Focus(FocusState.Programmatic);
+            OpenAddress();
     }
 
     private async Task CloseTabAsync(Guid id)

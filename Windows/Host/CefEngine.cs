@@ -11,7 +11,8 @@ internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint windo
 {
     private bool initialized;
 
-    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress, Action pageFocused)
+    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress,
+                            Action pageFocused, Action historyChanged)
     {
 #if YAB_CEF_SANDBOX
         const string subprocess = "";
@@ -48,7 +49,7 @@ internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint windo
 
         var path = selection.PrivateSessionID is null ? Path.Combine(dataRoot, $"profile-{selection.ProfileID:N}") : "";
         return new CefPage(appWindow, window, path, authority, dispatcher,
-                           selection, observe, focusAddress, pageFocused);
+                           selection, observe, focusAddress, pageFocused, historyChanged);
     }
 
     public void RetirePrivateSession(Guid id)
@@ -80,7 +81,7 @@ internal sealed class CefEngine(string dataRoot, AppWindow appWindow, nint windo
 
 internal sealed class CefPage(
     AppWindow appWindow, nint window, string profile, string origin, DispatcherQueue dispatcher, BrowserSelection selection,
-    Action<PageObservation> observe, Action focusAddress, Action pageFocused) : ILivePage
+    Action<PageObservation> observe, Action focusAddress, Action pageFocused, Action historyChanged) : ILivePage
 {
     private static readonly ConcurrentDictionary<ulong, CefPage> Pages = new();
     private static ulong nextID;
@@ -102,6 +103,8 @@ internal sealed class CefPage(
 #endif
 
     public FrameworkElement View => view;
+    public bool CanGoBack { get; private set; }
+    public bool CanGoForward { get; private set; }
 
     public unsafe Task InitializeAsync()
     {
@@ -187,7 +190,13 @@ internal sealed class CefPage(
                 observe(new("completed", selection.Surface, value, string.IsNullOrEmpty(text) ? null : text, detail));
                 break;
             case CefNative.Event.RendererFailed:
+                CanGoBack = CanGoForward = false;
                 observe(new("rendererFailed", selection.Surface, 0, FailureReason: text));
+                break;
+            case CefNative.Event.HistoryChanged:
+                CanGoBack = (value & 1) != 0;
+                CanGoForward = (value & 2) != 0;
+                historyChanged();
                 break;
             case CefNative.Event.DevToolsResult:
                 if (inspections.Remove(value, out var inspection))
@@ -240,6 +249,18 @@ internal sealed class CefPage(
     {
         if (handle != 0)
             CefNative.Reload(handle);
+    }
+
+    public void GoBack()
+    {
+        if (handle != 0 && CanGoBack)
+            CefNative.GoHistory(handle, -1);
+    }
+
+    public void GoForward()
+    {
+        if (handle != 0 && CanGoForward)
+            CefNative.GoHistory(handle, 1);
     }
 
     public void SetSelectedForInspection(bool selected)
@@ -311,7 +332,7 @@ internal static partial class CefNative
     internal enum Event
     {
         Ready, Failed, Closed, Started, Completed, FocusAddress, Script, ScriptFailed, PageFocused, OpenLink,
-        RendererFailed, DevToolsResult
+        RendererFailed, DevToolsResult, HistoryChanged
     }
 
     [LibraryImport(Library, EntryPoint = "yab_cef_initialize", StringMarshalling = StringMarshalling.Utf16)]
@@ -340,6 +361,8 @@ internal static partial class CefNative
     internal static partial void Focus(nint page);
     [LibraryImport(Library, EntryPoint = "yab_cef_reload")]
     internal static partial void Reload(nint page);
+    [LibraryImport(Library, EntryPoint = "yab_cef_go_history")]
+    internal static partial void GoHistory(nint page, int direction);
     [LibraryImport(Library, EntryPoint = "yab_cef_set_selected_for_inspection")]
     internal static partial void SetSelectedForInspection(nint page, int selected);
     [LibraryImport(Library, EntryPoint = "yab_cef_open_devtools")]

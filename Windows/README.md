@@ -12,7 +12,7 @@ Omit -Run to build only or add -Test to run the shared Swift suites before build
 
 ## Address field
 
-Type an address, Windows drive or UNC path, search phrase, or command name. Use the arrow keys and Enter to choose an offer. Exact available commands appear above matching history and the web search offer. Reload Page also matches "refresh". Type "full screen" to find the action for the current window state. Ctrl+R and F11 invoke these actions while the native shell has keyboard focus.
+Click the address in the sidebar to open the command field over the page. Type an address, Windows drive or UNC path, search phrase, or command name. Use the arrow keys and Enter to choose an offer, or Escape to return to the page. Exact available commands appear above matching history and the web search offer. Reload Page also matches "refresh". Type "full screen" to find the action for the current window state. Ctrl+R and F11 invoke these actions while the native shell has keyboard focus.
 
 Yab sends search text when you submit a search. The development build uses Google unless the YAB_WINDOWS_SEARCH_TEMPLATE environment variable supplies a valid HTTP or HTTPS search URL with a %s placeholder for the words.
 
@@ -24,7 +24,7 @@ This run verifies the native offer order, full-screen state and shortcut, page r
 
 ## Tabs and Spaces
 
-Use the Space picker to switch tab rows. **+ Space** creates a Space with the current website profile or separate sign-ins. **+** in the tab row opens a new tab. On a tab's context menu, use **Split with** to show two tabs or **Move to Space** to move a tab and its split partner. **Undo Move** returns the last move to its source Space. The address field also finds these commands when they are available.
+Use the Space picker in the sidebar to switch tab rows. **+** next to the picker creates a Space with the current website profile or separate sign-ins. **New Tab** opens a new tab. On a tab's context menu, use **Split with** to show two tabs or **Move to Space** to move a tab and its split partner. **Undo Move** returns the last move to its source Space. The address field also finds these commands when they are available.
 
 A move within a website profile parks and reattaches the same live pages. A move to a separate website profile opens fresh tabs there. The source stays selected after a move and the destination retains its existing selection. Deleting a Space keeps its website profile available to any surviving member Space.
 

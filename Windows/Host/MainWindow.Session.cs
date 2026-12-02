@@ -61,12 +61,12 @@ public sealed partial class MainWindow
             if (folder is not null)
                 return folder;
         }
-        return AddressBox;
+        return AddressButton.Visibility == Visibility.Visible ? AddressButton : SidebarToggle;
     }
 
     private ToggleButton MakeFolderButton(Guid id)
     {
-        var button = new ToggleButton { Tag = id, MaxWidth = 190 };
+        var button = new ToggleButton { Tag = id, Style = (Style)Root.Resources["SidebarTabButton"] };
         AutomationProperties.SetAutomationId(button, $"Folder-{id:D}");
         button.Click += async (_, _) =>
         {

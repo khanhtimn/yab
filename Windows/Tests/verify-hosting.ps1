@@ -42,8 +42,7 @@ function Get-HostingScreenPoint($Point) {
 }
 
 function Focus-HostingAddress {
-    $bounds = $field.Current.BoundingRectangle
-    [void](Click-HostingPoint ($bounds.Left + $bounds.Width / 2) ($bounds.Top + $bounds.Height / 2))
+    Focus-Address $false
     Wait-HostingProbe { param($state) $state.AddressFocused }
 }
 
@@ -65,7 +64,7 @@ function Test-HostingUiaFocus($Kind, $Point) {
             $element = [Windows.Automation.AutomationElement]::FocusedElement
             $focused = Get-HostingUiaElement $element
             if ($Kind -eq 'Address') {
-                $matched = $focused.keyboardFocus -and [Windows.Automation.Automation]::Compare($element, $field)
+                $matched = $focused.keyboardFocus -and $focused.id -eq 'Address'
             } else {
                 $matched = $focused.keyboardFocus -and $focused.name -eq 'Hosting page input' -and
                     $focused.type -eq 'ControlType.Edit' -and $element.Current.BoundingRectangle.Contains($Point)
@@ -122,7 +121,7 @@ function Compare-HostingPaint($Before, $After, $Probe) {
 
 function Open-HostingOffers {
     # Keep the exact command independent of the desktop's current IME.
-    $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('refresh')
+    (Get-AddressEditor).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue('refresh')
     Wait-HostingProbe { param($state) $state.Row -and $state.OfferTitles[0] -eq 'Reload Page' }
 }
 
@@ -286,10 +285,7 @@ function Invoke-HostingCapture([string]$Kind) {
 }
 
 function Invoke-HostingMatrix([string[]]$Captures) {
-    $address = $field.Current.BoundingRectangle
-    [void](Click-HostingPoint ($address.Left + $address.Width / 2) ($address.Top + $address.Height / 2))
-    $null = Wait-For 'hosting Address focus' { $field.Current.HasKeyboardFocus }
-    $value = $field.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)
+    Focus-Address $false
     $value.SetValue("127.0.0.1:$port/hosting.html")
     Send-FixtureKeys '{ENTER}'
     $null = Wait-For 'hosting navigation and runtime' { Test-Path "$evidence/hosting.ready" }

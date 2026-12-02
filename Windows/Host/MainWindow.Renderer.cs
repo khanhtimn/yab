@@ -16,6 +16,7 @@ public sealed partial class MainWindow
     {
         if (closed || presented is not { } snapshot || ActiveRow is not { } row)
             return;
+        RefreshNavigationButtons();
 
         var failed = row.Tabs.Where(tab => tab.RendererFailed && snapshot.VisibleSurfaces.Contains(tab.Surface))
             .Select(tab => tab.Surface).ToHashSet();

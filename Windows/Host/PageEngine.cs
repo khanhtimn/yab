@@ -6,7 +6,8 @@ namespace YabWindows;
 
 internal interface IPageEngine
 {
-    ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress, Action pageFocused);
+    ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress,
+                     Action pageFocused, Action historyChanged);
     void RetirePrivateSession(Guid id) { }
     Task ShutdownAsync() => Task.CompletedTask;
 }
@@ -17,6 +18,10 @@ internal interface ILivePage : IDisposable
     Task InitializeAsync();
     void SetVisible(bool visible);
     void Navigate(string url);
+    bool CanGoBack { get; }
+    bool CanGoForward { get; }
+    void GoBack();
+    void GoForward();
     void Reload();
     void RestoreFocus();
     void SetSelectedForInspection(bool selected) { }
@@ -35,7 +40,8 @@ internal sealed class WebView2Engine(string dataRoot, bool enableBrowserExtensio
 {
     private Task<CoreWebView2Environment>? environment;
 
-    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress, Action pageFocused)
+    public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress,
+                            Action pageFocused, Action historyChanged)
     {
         if (environment is null)
         {
@@ -44,7 +50,7 @@ internal sealed class WebView2Engine(string dataRoot, bool enableBrowserExtensio
                 options.AdditionalBrowserArguments = "--autoplay-policy=no-user-gesture-required";
             environment = CoreWebView2Environment.CreateWithOptionsAsync(null, dataRoot, options).AsTask();
         }
-        return new WebView2Page(environment, selection, observe, pageFocused);
+        return new WebView2Page(environment, selection, observe, pageFocused, historyChanged);
     }
 }
 
@@ -52,7 +58,7 @@ internal sealed class WebView2Page(
     Task<CoreWebView2Environment> environmentTask,
     BrowserSelection selection,
     Action<PageObservation> observe,
-    Action pageFocused) : ILivePage
+    Action pageFocused, Action historyChanged) : ILivePage
 {
     private readonly WebView2 view = new();
     private bool closed;
@@ -61,6 +67,8 @@ internal sealed class WebView2Page(
     private ulong? document;
 
     public FrameworkElement View => view;
+    public bool CanGoBack => !closed && !rendererFailed && view.CoreWebView2?.CanGoBack == true;
+    public bool CanGoForward => !closed && !rendererFailed && view.CoreWebView2?.CanGoForward == true;
 
     public async Task InitializeAsync()
     {
@@ -80,6 +88,7 @@ internal sealed class WebView2Page(
             !string.Equals(core.Profile.ProfileName, options.ProfileName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("WebView2 did not create the requested profile.");
         view.GotFocus += (_, _) => pageFocused();
+        core.HistoryChanged += (_, _) => historyChanged();
         view.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => pageFocused()), true);
         core.NavigationStarting += (_, args) =>
         {
@@ -142,6 +151,25 @@ internal sealed class WebView2Page(
             view.CoreWebView2?.Reload();
         }
     }
+
+    public void GoBack()
+    {
+        if (CanGoBack)
+        {
+            document = null;
+            view.CoreWebView2.GoBack();
+        }
+    }
+
+    public void GoForward()
+    {
+        if (CanGoForward)
+        {
+            document = null;
+            view.CoreWebView2.GoForward();
+        }
+    }
+
     public void RestoreFocus() => view.Focus(FocusState.Programmatic);
 
     public Task<bool> OpenDevToolsAsync(ulong navigationID)
