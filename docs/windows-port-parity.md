@@ -33,6 +33,10 @@ The maintainer confirmed the full native picker checklist in WinUI WebView2 comp
 
 For eligible Apple Pay checkout, use Apple's supported browser flow. The person scans a code and confirms on an iPhone or iPad. Verify that an eligible merchant offers the flow and completes checkout in the chosen Windows host. Merchant, device, and market availability still apply. [Apple Pay on the web](https://support.apple.com/en-us/102626)
 
+Apple's no-charge Apple Pay JS demo displayed a scan code in both WinUI candidates on Windows 11 x64 build 26300. The maintainer scanned the code with an iPhone and reported successful approval in WebView2 composition 158.0.4370.45 and stock sandboxed Chrome-style CEF 158.0.6 (Chromium 158.0.8127.89). Each candidate used a fresh profile. [Apple's demo](https://applepaydemo.apple.com/apple-pay-js-api) · [Checkout comparison](https://github.com/khanhtimn/yab/issues/21)
+
+The demo used Apple's US/USD test configuration on a Windows host configured for Vietnam. The result covers that test checkout. Apple limits third-party browser checkout to participating merchants, compatible browsers and devices, supported cards, and eligible markets. Verify a participating merchant in the intended launch market on the shipping build. [Demo configuration](https://applepaydemo.apple.com/static/js/apple-pay-js-preset-configs.3f61804ca0154064ebe6857fdc0ccf51.js) · [Apple's availability requirements](https://support.apple.com/en-us/102626)
+
 First release requires real licensed playback on the baseline's supported services in the intended launch markets. Use Netflix, Disney+, and an Apple service as early engine tests. Verify actual audio and video in the proposed distributable hosting mode. A DRM capability probe alone does not demonstrate playback. [Mac service routes](../Sources/Fast/EngineRules.swift#L35) · [Windows engine research](https://github.com/khanhtimn/yab/blob/42c5214174791075b077f152074a5c4c4661d75e/docs/windows-page-engine-research.md)
 
 ## Pairing, sync, and page continuation
