@@ -173,6 +173,7 @@ internal sealed partial class BrowserFixture
 
             await window.RunFixtureCommand(bridge => bridge.SelectTab(secondTab));
             await TryPrototypeStageAsync("private-opt-in", () => ProbePrototypePrivateAsync(window, regular, packages.FixtureNew));
+            await TryPrototypeStageAsync("temporary-profile", () => ProbeTemporaryProfileAsync(first, packages.FixtureNew));
             Signal("store-pass.txt", "WebView2-only extension prototype completed. Inspect extension-prototype.jsonl for outcomes.");
         }
         catch (Exception error)
@@ -238,6 +239,81 @@ internal sealed partial class BrowserFixture
     {
         await window.RunFixtureCommand(bridge => bridge.OpenRelatedPrivateTab(source));
         return await VisitPrototypePageAsync(window, "private-related");
+    }
+
+    private async Task ProbeTemporaryProfileAsync(CoreWebView2 regular, PrototypePackage package)
+    {
+        var parent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(evidence));
+        var root = Path.Combine(parent, $"temporary-profile-{Guid.NewGuid():N}");
+        var environment = await CoreWebView2Environment.CreateWithOptionsAsync(null, root,
+            new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = true });
+        Require(string.Equals(Path.GetFullPath(environment.UserDataFolder), root, StringComparison.OrdinalIgnoreCase),
+            "The temporary controller must use the trial's own data folder.");
+        var exited = new TaskCompletionSource();
+        environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
+
+        var first = new WebView2();
+        var second = new WebView2();
+        var windows = new[] {
+            new Window { Title = "Temporary WebView2 profile", Content = first },
+            new Window { Title = "Related temporary WebView2 profile", Content = second },
+        };
+        try
+        {
+            foreach (var (view, window) in new[] { (first, windows[0]), (second, windows[1]) })
+            {
+                window.Activate();
+                await view.EnsureCoreWebView2Async(environment, environment.CreateCoreWebView2ControllerOptions());
+            }
+            var firstCore = first.CoreWebView2;
+            var secondCore = second.CoreWebView2;
+            Require(firstCore.BrowserProcessId != regular.BrowserProcessId, "The temporary session must have its own browser process.");
+            var initial = await ReadTemporaryPageAsync(firstCore, "before-opt-in");
+            await firstCore.ExecuteScriptAsync("document.cookie = 'yab-trial=temporary; Path=/'; localStorage.setItem('yab-trial','temporary');");
+            var extension = await AddPrototypePackageAsync(firstCore.Profile, package);
+            var installed = await ReadTemporaryPageAsync(firstCore, "after-opt-in");
+            var related = await ReadTemporaryPageAsync(secondCore, "related");
+            var usesInPrivate = firstCore.Profile.IsInPrivateModeEnabled;
+            Require(!usesInPrivate && installed.GetProperty("marker").GetString() == package.Version &&
+                related.GetProperty("marker").GetString() == package.Version &&
+                related.GetProperty("storage").GetString() == "temporary", "The controlled extension and temporary state must reach both controllers.");
+            await extension.RemoveAsync();
+            var revoked = await ReadTemporaryPageAsync(secondCore, "after-revocation");
+            Require(revoked.GetProperty("marker").ValueKind == JsonValueKind.Null, "Removal must stop injection on the next document.");
+            RecordPrototype("temporary-profile", new { initial, installed, related, revoked, usesInPrivate,
+                regular = await ReadPrototypeAsync(regular, ReadPrivatePrototypeState) });
+        }
+        finally
+        {
+            second.Close();
+            first.Close();
+            foreach (var window in windows)
+                window.Close();
+        }
+        await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var ownFolder = new DirectoryInfo(root);
+        Require(ownFolder.Parent?.FullName.Equals(parent, StringComparison.OrdinalIgnoreCase) == true &&
+            ownFolder.Exists && (ownFolder.Attributes & FileAttributes.ReparsePoint) == 0,
+            "The probe can only remove the temporary directory it created inside its evidence folder.");
+        ownFolder.Delete(recursive: true);
+        RecordPrototype("temporary-profile-cleanup", new { browserExited = true, dataFolderRemoved = !Directory.Exists(root) });
+    }
+
+    private async Task<JsonElement> ReadTemporaryPageAsync(CoreWebView2 core, string stage)
+    {
+        var response = new TaskCompletionSource<bool>();
+        void Complete(CoreWebView2 _, CoreWebView2NavigationCompletedEventArgs args) => response.TrySetResult(args.IsSuccess);
+        core.NavigationCompleted += Complete;
+        try
+        {
+            core.Navigate($"{origin}/extension-login.html?temporary={stage}");
+            Require(await response.Task.WaitAsync(TimeSpan.FromSeconds(8)), "The temporary profile must reach the loopback form.");
+            return await ReadPrototypeAsync(core, ReadPrivatePrototypeState);
+        }
+        finally
+        {
+            core.NavigationCompleted -= Complete;
+        }
     }
 
     private async Task<CoreWebView2> VisitPrototypePageAsync(MainWindow window, string stage)

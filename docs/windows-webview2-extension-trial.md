@@ -17,6 +17,12 @@ The trial ran on Windows 11 x64 build 26300 with WebView2 composition runtime 15
 
 The same-ID update result supports a Yab-owned importer and updater for compatible extensions. The popup result establishes a limited path for extensions that already have site access and can target the selected tab. The accepted Chrome action and private opt-in requirements still need a supported implementation or an explicit change to release scope. [Microsoft extension API](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2profile7#addbrowserextension) · [Popup context request](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5805) · [Private opt-in request](https://github.com/MicrosoftEdge/WebView2Feedback/issues/5081)
 
+## Temporary profile follow-up
+
+Two related controllers shared a fresh regular WebView2 profile in a dedicated temporary user data folder. Its browser process was separate from the main profile's process. The first page began with empty cookies, local storage and extension markers. Explicit installation made the fixture run in both controllers, and the second controller saw the first controller's test cookie and local storage. Removal stopped injection on the next document. The normal profile retained its own cookie and storage. After both temporary controllers closed, the browser process exited and the verifier deleted the temporary folder.
+
+This gives Yab an option for an extension-enabled session using the same engine. WebView2 identifies the temporary profile as regular. Its cookies, cache and other data can be written to disk while the session is open. Crash and startup cleanup, exclusion from history and session restore in the full shell, and any incognito-specific extension behavior remain to be verified before adopting this as a private browsing mode. [WebView2 user data folders](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder#deleting-user-data-folders)
+
 ## Reproduce
 
 Run from the repository root on an unlocked Windows desktop. Supply two verified-source original uBlock Origin Lite CRX3 files and the original Bitwarden CRX3. The wrapper uses the existing WinUI fixture, Swift Python, and Git for Windows OpenSSL by default. Use `-OpenSsl` for a different OpenSSL path. The preparation step checks signatures before launching the app.
