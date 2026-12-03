@@ -485,6 +485,38 @@ try {
 
     if ($StorePackage) {
         $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
+        if ($env:YAB_WINDOWS_WEBVIEW2_EXTENSION_PROTOTYPE) {
+            [void][FixtureDesktop]::SetThreadDpiAwarenessContext([IntPtr](-4))
+            foreach ($stage in 'hosted-popup-active-tab', 'hosted-popup-with-grant', 'hosted-popup-after-tab-switch', 'bitwarden-popup') {
+                $prior = if ($stage -eq 'hosted-popup-after-tab-switch') { 'hosted-popup-with-grant' } else { $stage }
+                $ready = "$evidence/$stage.ready"
+                $null = Wait-For $stage { (Test-Path $ready) -or (Test-Path "$evidence/$prior.skipped") }
+                if (!(Test-Path $ready)) { continue }
+                if ($stage -eq 'bitwarden-popup') {
+                    $handle = [IntPtr]([long](Get-Content "$evidence/$stage.hwnd"))
+                    $paintDeadline = [DateTime]::UtcNow.AddSeconds(3)
+                    do {
+                        $painted = [FixtureDesktop]::DevToolsHasPainted($handle) -and [FixtureDesktop]::OwnsForeground($handle)
+                        if (!$painted) { Start-Sleep -Milliseconds 100 }
+                    } until ($painted -or [DateTime]::UtcNow -ge $paintDeadline)
+                    if ($painted) { Save-Window $handle 'bitwarden-popup' }
+                    New-Item -ItemType File -Path "$evidence/$stage.continue" | Out-Null
+                } else {
+                    $point = Get-Content $ready
+                    $handle = [IntPtr]([long]$point[0])
+                    $client = [FixtureDesktop]::ClientOrigin($handle)
+                    if (![FixtureDesktop]::Click($handle, $client.X + [int]$point[1], $client.Y + [int]$point[2])) {
+                        throw "Could not click the test vault in $stage."
+                    }
+                    $result = "$stage-result"
+                    $null = Wait-For $result { (Test-Path "$evidence/$result.ready") -or (Test-Path "$evidence/$prior.skipped") }
+                    if (Test-Path "$evidence/$result.ready") {
+                        if ([FixtureDesktop]::OwnsForeground($handle)) { Save-Window $handle $result }
+                        New-Item -ItemType File -Path "$evidence/$result.continue" | Out-Null
+                    }
+                }
+            }
+        }
         $null = Wait-For 'the WebView2 extension fixture' { Test-Path "$evidence/store-pass.txt" }
         if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(15000) -or $browser.ExitCode -ne 0) {
             throw 'The WebView2 extension fixture did not close cleanly.'

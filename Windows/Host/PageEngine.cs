@@ -182,6 +182,7 @@ internal sealed class WebView2Page(
     }
 
 #if YAB_FIXTURE
+    internal CoreWebView2 FixtureExtensionCore => view.CoreWebView2;
     internal CoreWebView2Profile FixtureExtensionProfile => view.CoreWebView2.Profile;
 #if YAB_MEDIA_TRIAL
     internal bool FixturePlayingAudio => view.CoreWebView2.IsDocumentPlayingAudio;

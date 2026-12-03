@@ -31,8 +31,11 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
             return new BrowserPrivateFixture(evidence, origin, candidate).Start();
         var fixture = new BrowserFixture(evidence, origin, candidate);
         var storePackage = Environment.GetEnvironmentVariable("YAB_WINDOWS_WEBVIEW2_CRX");
+        var extensionPrototype = Environment.GetEnvironmentVariable("YAB_WINDOWS_WEBVIEW2_EXTENSION_PROTOTYPE");
         if (storePackage is not null && candidate != PageEngine.WebView2)
             throw new InvalidOperationException("The CRX path probe uses WebView2's public profile API.");
+        if (extensionPrototype is not null && (storePackage is null || !Path.IsPathFullyQualified(extensionPrototype)))
+            throw new InvalidOperationException("The extension prototype requires the WebView2 CRX fixture and a package index.");
         var searchTemplate = Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_FIELD") == "1"
             ? fixture.Url("search") + "&q=%s"
             : null;
@@ -42,7 +45,8 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
             new(fixture.separateID, true, Name: "Separate"),
         ], origin, searchTemplate, enableBrowserExtensions: storePackage is not null);
         window.Activate();
-        _ = storePackage is not null ? fixture.RunStoreAsync(window, storePackage) :
+        _ = extensionPrototype is not null ? fixture.RunExtensionPrototypeAsync(window, extensionPrototype) :
+            storePackage is not null ? fixture.RunStoreAsync(window, storePackage) :
             Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_HOSTING") == "1" ? fixture.RunHostingAsync(window) :
             Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_RECOVERY") == "1" ? fixture.RunRecoveryAsync(window) :
             fixture.RunAsync(window);
