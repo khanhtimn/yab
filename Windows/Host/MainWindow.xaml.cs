@@ -406,6 +406,8 @@ public sealed partial class MainWindow : Window
     }
 
 #if YAB_FIXTURE
+    internal void UseFixtureTemporaryProfile(Func<Guid, Task<Microsoft.Web.WebView2.Core.CoreWebView2Environment>> open) =>
+        ((WebView2Engine)engine).FixtureTemporaryProfile = open;
     internal Task RunFixtureCommand(Func<BrowserBridge, BrowserUpdate> command) => RunWindowCommand(() => command(browser));
     internal Func<PageObservation, bool>? HoldObservation { get; set; }
     internal BrowserSelection Selection => browser.ReadUpdate().Selection;

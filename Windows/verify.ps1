@@ -485,6 +485,21 @@ try {
 
     if ($StorePackage) {
         $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
+        if ($env:YAB_WINDOWS_WEBVIEW2_CRASH_CLEANUP -eq '1') {
+            $null = Wait-For 'the persisted mixed split crash fixture' { Test-Path "$evidence/crash-cleanup-ready.json" }
+            Copy-Item -LiteralPath "$evidence/windows-session.json" -Destination "$evidence/before-crash-session.json"
+            $originalPID = $browser.Id
+            Stop-Process -InputObject $browser -Force
+            if (!$browser.WaitForExit(10000)) { throw 'The disposable Yab process did not terminate.' }
+            Set-Content "$evidence/forced-termination.txt" "Terminated disposable Yab PID $originalPID."
+            $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
+            $null = Wait-For 'orphan cleanup and regular session restore' { Test-Path "$evidence/crash-cleanup-pass.txt" }
+            if (!$browser.CloseMainWindow() -or !$browser.WaitForExit(15000) -or $browser.ExitCode -ne 0) {
+                throw 'The restored disposable Yab process did not close cleanly.'
+            }
+            Get-Content "$evidence/crash-cleanup-pass.txt"
+            return
+        }
         if ($env:YAB_WINDOWS_WEBVIEW2_EXTENSION_PROTOTYPE) {
             [void][FixtureDesktop]::SetThreadDpiAwarenessContext([IntPtr](-4))
             foreach ($stage in 'hosted-popup-active-tab', 'hosted-popup-with-grant', 'hosted-popup-after-tab-switch', 'bitwarden-popup') {

@@ -21,7 +21,15 @@ The same-ID update result supports a Yab-owned importer and updater for compatib
 
 Two related controllers shared a fresh regular WebView2 profile in a dedicated temporary user data folder. Its browser process was separate from the main profile's process. The first page began with empty cookies, local storage and extension markers. Explicit installation made the fixture run in both controllers, and the second controller saw the first controller's test cookie and local storage. Removal stopped injection on the next document. The normal profile retained its own cookie and storage. After both temporary controllers closed, the browser process exited and the verifier deleted the temporary folder.
 
-This gives Yab an option for an extension-enabled session using the same engine. WebView2 identifies the temporary profile as regular. Its cookies, cache and other data can be written to disk while the session is open. Crash and startup cleanup, exclusion from history and session restore in the full shell, and any incognito-specific extension behavior remain to be verified before adopting this as a private browsing mode. [WebView2 user data folders](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder#deleting-user-data-folders)
+This gives Yab an option for an extension-enabled session using the same engine. WebView2 identifies the temporary profile as regular. Its cookies, cache and other data can be written to disk while the session is open. Incognito-specific extension behavior still needs verification. [WebView2 user data folders](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/user-data-folder#deleting-user-data-folders)
+
+## Forced termination and session restore
+
+The crash fixture attached the temporary WebView2 context to two real private tabs in the WinUI shell. They shared a private cookie and local storage, and the related tab ran the opted-in extension. A private visit was absent from the regular address history. The verifier confirmed the disk snapshot contained only the regular tab while the visible split still included a selected private tab.
+
+The live owner's lease kept the temporary data in place. The verifier then forcibly terminated only the disposable Yab host. On the next launch the startup scan found the orphan and removed its WebView2 data directory after the recorded browser process exited. A second cleanup found no remaining profile to reclaim. The same window and regular tab IDs restored with the regular cookies and local storage intact. The private tabs, mixed split, private selection, and extension were absent.
+
+This verifies a forced host exit after the temporary profile has started and its owner and process information have been recorded. Production integration must also handle interrupted initialization, cleanup retries and any platform shutdown cases required by the release tests. The temporary mode remains a prototype.
 
 ## Reproduce
 
@@ -33,6 +41,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Windows\Tests\webview2
 ```
 
 The wrapper prints the staged package directory and the verifier's evidence directory. The latter contains `extension-prototype.jsonl`, `runtime.txt`, and available screenshots captured from the disposable windows. The command can complete successfully with negative capability findings. Read the individual observation rows.
+
+Append `-CrashCleanup` to exercise the forced exit and restore workflow. This run records `crash-cleanup.jsonl`, `forced-termination.txt`, and session files captured before the crash and after restore. [Prototype branch](https://github.com/khanhtimn/yab/tree/prototype/windows-webview2-extensions)
 
 | Package | SHA-256 |
 | --- | --- |

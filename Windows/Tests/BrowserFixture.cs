@@ -36,6 +36,8 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
             throw new InvalidOperationException("The CRX path probe uses WebView2's public profile API.");
         if (extensionPrototype is not null && (storePackage is null || !Path.IsPathFullyQualified(extensionPrototype)))
             throw new InvalidOperationException("The extension prototype requires the WebView2 CRX fixture and a package index.");
+        if (extensionPrototype is not null && Environment.GetEnvironmentVariable("YAB_WINDOWS_WEBVIEW2_CRASH_CLEANUP") == "1")
+            return new BrowserCrashCleanupFixture(evidence, origin, extensionPrototype).Start();
         var searchTemplate = Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_FIELD") == "1"
             ? fixture.Url("search") + "&q=%s"
             : null;

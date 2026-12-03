@@ -39,10 +39,18 @@ internal enum PageEngine { WebView2, Cef }
 internal sealed class WebView2Engine(string dataRoot, bool enableBrowserExtensions, bool allowFixtureAutoplay = false) : IPageEngine
 {
     private Task<CoreWebView2Environment>? environment;
+#if YAB_FIXTURE
+    internal Func<Guid, Task<CoreWebView2Environment>>? FixtureTemporaryProfile { get; set; }
+#endif
 
     public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress,
                             Action pageFocused, Action historyChanged)
     {
+#if YAB_FIXTURE
+        if (selection.PrivateSessionID is Guid privateSession && FixtureTemporaryProfile is { } temporary)
+            return new WebView2Page(temporary(privateSession), selection, observe, pageFocused, historyChanged,
+                temporaryPrivateProfile: true);
+#endif
         if (environment is null)
         {
             var options = new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = enableBrowserExtensions };
@@ -58,7 +66,7 @@ internal sealed class WebView2Page(
     Task<CoreWebView2Environment> environmentTask,
     BrowserSelection selection,
     Action<PageObservation> observe,
-    Action pageFocused, Action historyChanged) : ILivePage
+    Action pageFocused, Action historyChanged, bool temporaryPrivateProfile = false) : ILivePage
 {
     private readonly WebView2 view = new();
     private bool closed;
@@ -78,13 +86,14 @@ internal sealed class WebView2Page(
         var options = environment.CreateCoreWebView2ControllerOptions();
         var privateSession = selection.PrivateSessionID;
         options.ProfileName = privateSession is Guid id ? $"private-{id:N}" : $"profile-{selection.ProfileID:N}";
-        options.IsInPrivateModeEnabled = privateSession.HasValue;
+        var useInPrivate = privateSession.HasValue && !temporaryPrivateProfile;
+        options.IsInPrivateModeEnabled = useInPrivate;
         await view.EnsureCoreWebView2Async(environment, options);
         if (closed)
             return;
 
         var core = view.CoreWebView2;
-        if (core.Profile.IsInPrivateModeEnabled != privateSession.HasValue ||
+        if (core.Profile.IsInPrivateModeEnabled != useInPrivate ||
             !string.Equals(core.Profile.ProfileName, options.ProfileName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("WebView2 did not create the requested profile.");
         view.GotFocus += (_, _) => pageFocused();

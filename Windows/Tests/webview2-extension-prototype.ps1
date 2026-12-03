@@ -3,7 +3,8 @@ param(
     [Parameter(Mandatory)][string]$CurrentUblock,
     [Parameter(Mandatory)][string]$Bitwarden,
     [string]$OpenSsl = 'C:/Program Files/Git/usr/bin/openssl.exe',
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$CrashCleanup
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,9 +18,12 @@ if (!$python) { $python = Join-Path $env:LOCALAPPDATA 'Programs/Swift/Python-3.1
 if ($LASTEXITCODE -ne 0) { throw 'Staging verified trial packages failed.' }
 Write-Output "Verified trial packages $packages"
 $originalPrototype = $env:YAB_WINDOWS_WEBVIEW2_EXTENSION_PROTOTYPE
+$originalCrashCleanup = $env:YAB_WINDOWS_WEBVIEW2_CRASH_CLEANUP
 try {
     $env:YAB_WINDOWS_WEBVIEW2_EXTENSION_PROTOTYPE = Join-Path $packages 'packages.json'
+    $env:YAB_WINDOWS_WEBVIEW2_CRASH_CLEANUP = if ($CrashCleanup) { '1' } else { $null }
     & "$windowsRoot/verify.ps1" -StorePackage $CurrentUblock -SkipBuild:$SkipBuild
 } finally {
     $env:YAB_WINDOWS_WEBVIEW2_EXTENSION_PROTOTYPE = $originalPrototype
+    $env:YAB_WINDOWS_WEBVIEW2_CRASH_CLEANUP = $originalCrashCleanup
 }
