@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.22000.0</TargetPlatformMinVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <UseWinUI>true</UseWinUI>
+    <WinUISDKReferences>false</WinUISDKReferences>
+    <WindowsPackageType>None</WindowsPackageType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3719.77" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(YabFixture)' == 'true'">
+    <DefineConstants>$(DefineConstants);YAB_FIXTURE</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(YabCefStoreTrial)' == 'true'">
+    <DefineConstants>$(DefineConstants);YAB_CEF_STORE_TRIAL</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(YabCefStoreTrial)' == 'true' Or '$(YabMediaTrial)' == 'cef'">
+    <DefineConstants>$(DefineConstants);YAB_CEF_SANDBOX</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(YabMediaTrial)' == 'webview2' Or '$(YabMediaTrial)' == 'cef'">
+    <DefineConstants>$(DefineConstants);YAB_MEDIA_TRIAL</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(YabMediaTrial)' == 'webview2' Or '$(YabMediaTrial)' == 'cef'">
+    <Compile Include="../Tests/BrowserMediaTrial.cs" Link="BrowserMediaTrial.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(YabFixture)' == 'true'">
+    <Compile Include="../Tests/BrowserFixture.cs" Link="BrowserFixture.cs" />
+    <Compile Include="../Tests/BrowserMoveFixture.cs" Link="BrowserMoveFixture.cs" />
+    <Compile Include="../Tests/BrowserSessionFixture.cs" Link="BrowserSessionFixture.cs" />
+    <Compile Include="../Tests/BrowserPrivateFixture.cs" Link="BrowserPrivateFixture.cs" />
+    <Compile Include="../Tests/BrowserRecoveryFixture.cs" Link="BrowserRecoveryFixture.cs" />
+    <Compile Include="../Tests/BrowserHostingFixture.cs" Link="BrowserHostingFixture.cs" />
+    <Compile Include="../Tests/BrowserStoreFixture.cs" Link="BrowserStoreFixture.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(YabFixture)' != 'true'">
+    <Compile Remove="CefEngine.cs" />
+  </ItemGroup>
+</Project>

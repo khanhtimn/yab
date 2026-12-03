@@ -1,10 +1,25 @@
 // swift-tools-version: 6.0
 import PackageDescription
 
+let browserTargets: [Target] = [
+    .target(name: "YabBrowser"),
+    .testTarget(name: "YabBrowserTests", dependencies: ["YabBrowser"]),
+]
+
+#if os(Windows)
+let package = Package(
+    name: "Fast",
+    products: [.library(name: "YabBrowserBridge", type: .dynamic, targets: ["YabBrowserBridge"])],
+    targets: browserTargets + [
+        .target(name: "YabBrowserBridge", dependencies: ["YabBrowser"], path: "Windows/Bridge",
+                exclude: ["YabBrowserBridge.def", "YabBrowserBridge.h"]),
+    ]
+)
+#else
 let package = Package(
     name: "Fast",
     platforms: [.macOS("15.4")],
-    targets: [
+    targets: browserTargets + [
         .target(name: "YabCoreClient", path: "YabCore/Client/Sources/YabCoreClient",
                 swiftSettings: [.swiftLanguageMode(.v5)]),
         // What syncs between your Macs and iPhone, and how two copies of it
@@ -66,7 +81,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "Fast",
-            dependencies: ["SyncKit", "YabDesign", "YabStore", "MailCore", "YabUpdate", "YabCoreClient", "NativeTextInput"],
+            dependencies: ["YabBrowser", "SyncKit", "YabDesign", "YabStore", "MailCore", "YabUpdate", "YabCoreClient", "NativeTextInput"],
             path: "Sources/Fast",
             // Same reasoning as the canvas app next door: the whole interface is
             // main-thread by nature, and Swift 6's strict isolation buys nothing
@@ -83,7 +98,7 @@ let package = Package(
         // fixed inputs. `swift test`. One folder, a file per area.
         .testTarget(
             name: "FastTests",
-            dependencies: ["Fast", "SyncKit", "YabDesign", "YabStore", "MailCore", "MailCoreFakes", "YabUpdate"],
+            dependencies: ["Fast", "YabBrowser", "SyncKit", "YabDesign", "YabStore", "MailCore", "MailCoreFakes", "YabUpdate"],
             path: "Tests/FastTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
@@ -103,3 +118,4 @@ let package = Package(
         ),
     ]
 )
+#endif

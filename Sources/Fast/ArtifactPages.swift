@@ -115,7 +115,7 @@ struct ArtifactKept: Codable, Equatable {
 @Observable
 final class ArtifactPages {
     static let shared = ArtifactPages()
-    nonisolated static let scheme = "yab-artifact"
+    nonisolated static let scheme = Address.artifactScheme
     /// The cards in the chat, or not (YAB_ARTIFACT_CARDS=0), to weigh what
     /// they cost (evals/artifact-card).
     static let on = ProcessInfo.processInfo.environment["YAB_ARTIFACT_CARDS"] != "0"

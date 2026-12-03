@@ -37,7 +37,7 @@ enum Engine: String, CaseIterable, Identifiable {
     /// The results page, with `%s` where the words go.
     func template(custom: String) -> String {
         switch self {
-        case .google: return "https://www.google.com/search?q=%s"
+        case .google: return Address.defaultSearchTemplate
         case .duckduckgo: return "https://duckduckgo.com/?q=%s"
         case .bing: return "https://www.bing.com/search?q=%s"
         case .ecosia: return "https://www.ecosia.org/search?q=%s"
@@ -77,7 +77,7 @@ enum Engine: String, CaseIterable, Identifiable {
 
     /// A place if it can be one, a search if it can't.
     static func destination(for typed: String) -> URL? {
-        Address.url(from: typed) ?? url(for: typed)
+        Address.destination(for: typed, searchTemplate: current.template(custom: customTemplate))
     }
 
     static func url(for text: String) -> URL? {
@@ -94,33 +94,11 @@ enum Engine: String, CaseIterable, Identifiable {
     }
 
     static func url(for text: String, template: String) -> URL? {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Everything a query string can't carry raw, including the plus sign,
-        // which would otherwise come out the far end as a space.
-        guard !words.isEmpty,
-              let escaped = words.addingPercentEncoding(withAllowedCharacters: unreserved),
-              let base = URL(string: template.replacingOccurrences(of: "%s", with: mark))?.absoluteString
-        else { return nil }
-        return URL(string: base.replacingOccurrences(of: mark, with: escaped))
+        Address.searchURL(for: text, template: template)
     }
 
-    /// Stands in for `%s` while the template is made a URL, so the rest of
-    /// it is escaped as an address and the words are escaped as words.
-    static let mark = "YABSEARCHWORDS"
-
-    private static let unreserved = CharacterSet(
-        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-    )
-
     static func host(of template: String) -> String? {
-        let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.contains("%s"),
-              let a = URLComponents(string: trimmed.replacingOccurrences(of: "%s", with: "a")),
-              let b = URLComponents(string: trimmed.replacingOccurrences(of: "%s", with: "b")),
-              let scheme = a.scheme?.lowercased(), scheme == "http" || scheme == "https",
-              let host = a.host, !host.isEmpty, host == b.host
-        else { return nil }
-        return host.lowercased()
+        Address.searchTemplateHost(template)
     }
 }
 
@@ -163,5 +141,5 @@ struct EngineChoice: Equatable {
     func url(for text: String) -> URL? { Engine.url(for: text, template: template) }
 
     /// A place if it can be one, a search with this engine if it can't.
-    func destination(for typed: String) -> URL? { Address.url(from: typed) ?? url(for: typed) }
+    func destination(for typed: String) -> URL? { Address.destination(for: typed, searchTemplate: template) }
 }

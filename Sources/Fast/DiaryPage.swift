@@ -11,7 +11,7 @@ import WebKit
 // once; they are places in the box now (Places.swift).
 
 enum DiaryPage {
-    static let scheme = "yab"
+    static let scheme = Address.diaryScheme
 
     /// Every tab's configuration gets the scheme, which can't be added once
     /// a view has been made from it. The pages' handlers come and go with

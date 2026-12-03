@@ -84,8 +84,9 @@ if wants live; then
     python3 Phone/SyncCheck/extract.py Sources/Fast "$OUT/macsrc"
     run "SyncKit macOS" xcrun swiftc -swift-version 5 -parse-as-library -module-name SyncKit -emit-module \
         -emit-module-path "$OUT/mac/SyncKit.swiftmodule" -emit-library -static -o "$OUT/mac/libSyncKit.a" Sources/SyncKit/*.swift
-    run "synccheck build" xcrun swiftc -swift-version 5 -module-name SyncCheck -I "$OUT/mac" -L "$OUT/mac" -lSyncKit -lsqlite3 \
-        Sources/Fast/SyncShapes.swift Sources/Fast/Address.swift "$OUT/macsrc/SessionTypes.swift" "$OUT/macsrc/SyncChatsCore.swift" \
+    run "synccheck build" xcrun swiftc -swift-version 5 -package-name Yab -module-name SyncCheck -I "$OUT/mac" -L "$OUT/mac" -lSyncKit -lsqlite3 \
+        Sources/Fast/SyncShapes.swift Sources/YabBrowser/Address.swift Sources/YabBrowser/IDN.swift \
+        Sources/YabBrowser/PlatformAddressPath.swift "$OUT/macsrc/SessionTypes.swift" "$OUT/macsrc/SyncChatsCore.swift" \
         Phone/SyncCheck/MacStubs.swift $ENGINE Phone/SyncCheck/main.swift -o "$OUT/synccheck"
 fi
 
