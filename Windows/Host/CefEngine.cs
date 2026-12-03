@@ -269,6 +269,8 @@ internal sealed class CefPage(
             CefNative.SetSelectedForInspection(handle, selected ? 1 : 0);
     }
 
+    public bool CanOpenDevTools(ulong navigationID) => !disposed && handle != 0;
+
     public Task<bool> OpenDevToolsAsync(ulong navigationID)
     {
         var request = ++nextInspection;

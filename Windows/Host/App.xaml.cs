@@ -6,12 +6,26 @@ public partial class App : Application
 {
     private readonly List<MainWindow> windows = [];
     private BrowserBridge.Session? session;
-    private readonly string dataRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yab Dev");
+    private readonly string dataRoot = GetDataRoot();
     private readonly string? searchTemplate = Environment.GetEnvironmentVariable("YAB_WINDOWS_SEARCH_TEMPLATE");
-    private string WebsiteDataRoot => Path.Combine(dataRoot, "WebView2");
+    private WebView2Engine? pageEngine;
+    private WebView2Engine PageEngine => pageEngine ??= new(Path.Combine(dataRoot, "WebView2"));
 
     public App() => InitializeComponent();
+
+    private static string GetDataRoot()
+    {
+#if DEBUG
+        // A normal dev build can run against disposable browser data.
+        if (Environment.GetEnvironmentVariable("YAB_WINDOWS_DEV_DATA_ROOT") is { Length: > 0 } directory)
+        {
+            if (!Path.IsPathFullyQualified(directory))
+                throw new ArgumentException("YAB_WINDOWS_DEV_DATA_ROOT requires an absolute path.");
+            return Path.GetFullPath(directory);
+        }
+#endif
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yab Dev");
+    }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
@@ -55,7 +69,7 @@ public partial class App : Application
     {
         if (session is not { } current)
             return;
-        var window = new MainWindow(PageEngine.WebView2, WebsiteDataRoot, current.ForWindow(id, sourceWindowID),
+        var window = new MainWindow(PageEngine, current.ForWindow(id, sourceWindowID),
             openWindow: () => OpenNewWindow(id), openPrivateWindow: OpenPrivateWindow);
         windows.Add(window);
         window.Closed += (_, _) =>
@@ -74,17 +88,17 @@ public partial class App : Application
 
     private void OpenPrivateWindow()
     {
-        var window = CreatePrivateWindow(WebsiteDataRoot, searchTemplate, () => OpenNewWindow(), OpenPrivateWindow);
+        var window = CreatePrivateWindow(PageEngine, searchTemplate, () => OpenNewWindow(), OpenPrivateWindow);
         windows.Add(window);
         window.Closed += (_, _) => windows.Remove(window);
         window.Activate();
     }
 
-    internal static MainWindow CreatePrivateWindow(string dataRoot, string? searchTemplate = null,
+    internal static MainWindow CreatePrivateWindow(WebView2Engine engine, string? searchTemplate = null,
                                                    Action? openWindow = null, Action? openPrivateWindow = null)
     {
         var browser = new BrowserBridge(Guid.NewGuid(), spaces: null, searchTemplate, privateOnly: true);
-        return new MainWindow(PageEngine.WebView2, dataRoot, browser, openWindow: openWindow,
+        return new MainWindow(engine, browser, openWindow: openWindow,
             openPrivateWindow: openPrivateWindow, privateOnly: true);
     }
 }

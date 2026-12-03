@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<h1></h1>
+<script>
+  const query = new URLSearchParams(location.search);
+  if (query.has("seed")) {
+    document.cookie = "yab-fixture=regular; Path=/; Max-Age=3600; SameSite=Lax";
+    localStorage.setItem("yab-fixture", "regular");
+  }
+  const state = [
+    document.cookie.split("; ").includes("yab-fixture=regular"),
+    localStorage.getItem("yab-fixture") === "regular"
+  ].map(present => present ? "present" : "empty");
+  document.title = document.querySelector("h1").textContent = `${query.get("stage")} ${state.join(" ")}`;
+</script>
+</html>

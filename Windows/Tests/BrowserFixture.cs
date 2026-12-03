@@ -59,6 +59,20 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
             var workProfile = window.Page!.FixtureProfile;
             await CheckStorageAsync(window, persisted, "Work");
             WriteRuntimeEvidence(window.Page);
+            if (window.Page is WebView2Page webView)
+            {
+                var enabled = webView.FixtureDevToolsEnabled;
+                try
+                {
+                    Require(enabled && window.FixtureOffersDevTools, "The committed document should offer Developer Tools.");
+                    webView.FixtureDevToolsEnabled = false;
+                    Require(!window.FixtureOffersDevTools && !await window.OpenDevToolsAsync(work.Document!),
+                        "The address field and command must honor unavailable WebView2 Developer Tools.");
+                    Log("Developer Tools disappeared from the field and the command was refused when WebView2 disabled it.");
+                }
+                finally { webView.FixtureDevToolsEnabled = enabled; }
+                Require(window.FixtureOffersDevTools, "Re-enabling Developer Tools should restore its field offer.");
+            }
             await SignalPagePointAsync(window, "#paint", "paint.ready");
             await PauseForScreenshotAsync("work");
 

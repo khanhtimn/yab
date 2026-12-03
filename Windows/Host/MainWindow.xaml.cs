@@ -24,6 +24,11 @@ public sealed partial class MainWindow : Window
     private bool closed;
     private bool sessionRefreshPending;
 
+    internal MainWindow(WebView2Engine engine, BrowserBridge browser, Action? openWindow = null,
+                        Action? openPrivateWindow = null, bool privateOnly = false)
+        : this(browser, _ => engine, openWindow, openPrivateWindow, privateOnly) { }
+
+#if YAB_FIXTURE
     internal MainWindow(PageEngine candidate, string dataRoot, SpaceMembership[]? spaces = null,
                         string? fixtureOrigin = null, string? searchTemplate = null, bool enableBrowserExtensions = false)
         : this(candidate, dataRoot, new BrowserBridge(Guid.NewGuid(), spaces, searchTemplate), fixtureOrigin,
@@ -32,9 +37,33 @@ public sealed partial class MainWindow : Window
     internal MainWindow(PageEngine candidate, string dataRoot, BrowserBridge browser, string? fixtureOrigin = null,
                         Action? openWindow = null, Action? openPrivateWindow = null, bool privateOnly = false,
                         bool enableBrowserExtensions = false)
+        : this(browser, window => window.CreateFixtureEngine(candidate, dataRoot, fixtureOrigin, enableBrowserExtensions),
+               openWindow, openPrivateWindow, privateOnly) { }
+
+    private IPageEngine CreateFixtureEngine(PageEngine candidate, string dataRoot, string? fixtureOrigin,
+                                            bool enableBrowserExtensions)
+    {
+        Directory.CreateDirectory(dataRoot);
+#if YAB_MEDIA_TRIAL
+        var allowFixtureAutoplay = fixtureOrigin is not null;
+#else
+        const bool allowFixtureAutoplay = false;
+#endif
+        return candidate switch
+        {
+            PageEngine.WebView2 => new WebView2Engine(dataRoot, enableBrowserExtensions, allowFixtureAutoplay),
+            PageEngine.Cef => new CefEngine(dataRoot, AppWindow, WinRT.Interop.WindowNative.GetWindowHandle(this),
+                                            DispatcherQueue, fixtureOrigin),
+            _ => throw new ArgumentOutOfRangeException(nameof(candidate)),
+        };
+    }
+#endif
+
+    private MainWindow(BrowserBridge browser, Func<MainWindow, IPageEngine> createEngine,
+                       Action? openWindow, Action? openPrivateWindow, bool privateOnly)
     {
         InitializeComponent();
-        Directory.CreateDirectory(dataRoot);
+        engine = createEngine(this);
         this.browser = browser;
         this.openWindow = openWindow;
         this.openPrivateWindow = openPrivateWindow;
@@ -48,24 +77,12 @@ public sealed partial class MainWindow : Window
             AutomationProperties.SetName(NewTabButton, "New Private Tab");
             NewTabLabel.Text = "New Private Tab";
         }
-#if YAB_MEDIA_TRIAL
-        var allowFixtureAutoplay = fixtureOrigin is not null;
-#else
-        const bool allowFixtureAutoplay = false;
-#endif
-        engine = candidate switch
-        {
-            PageEngine.WebView2 => new WebView2Engine(dataRoot, enableBrowserExtensions, allowFixtureAutoplay),
 #if YAB_FIXTURE
-            PageEngine.Cef => new CefEngine(dataRoot, AppWindow, WinRT.Interop.WindowNative.GetWindowHandle(this),
-                                            DispatcherQueue, fixtureOrigin),
-#endif
-            _ => throw new ArgumentOutOfRangeException(nameof(candidate)),
-        };
-        if (candidate == PageEngine.Cef)
+        if (engine is CefEngine)
             AppWindow.Closing += OnCefWindowClosing;
+#endif
         InitializeAddressField();
-        if (candidate == PageEngine.WebView2)
+        if (engine is WebView2Engine)
             webViewAddressShortcut = new(WinRT.Interop.WindowNative.GetWindowHandle(this), QueueWebViewAddress);
         RendererStateChanged += RenderRendererState;
         browser.Changed += OnOtherWindowChanged;
@@ -96,6 +113,7 @@ public sealed partial class MainWindow : Window
             await RunWindowCommand(browser.ReadUpdate);
     }
 
+#if YAB_FIXTURE
     private async void OnCefWindowClosing(Microsoft.UI.Windowing.AppWindow sender,
                                           Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
@@ -115,6 +133,7 @@ public sealed partial class MainWindow : Window
             Close();
         }
     }
+#endif
 
     private async void OnLoaded(object sender, RoutedEventArgs args)
     {
@@ -400,12 +419,14 @@ public sealed partial class MainWindow : Window
     internal Task<bool> OpenDevToolsAsync(PageDocument expected)
     {
         if (closed || presenting || surface != expected.Surface || page is not { } current ||
-            !browser.InspectDocument(expected).Accepted)
+            !current.CanOpenDevTools(expected.NavigationID) || !browser.InspectDocument(expected).Accepted)
             return Task.FromResult(false);
         return current.OpenDevToolsAsync(expected.NavigationID);
     }
 
 #if YAB_FIXTURE
+    internal bool FixtureOffersDevTools =>
+        QueryField("developer tools")?.Offers.Any(offer => offer.Label == "Developer Tools") == true;
     internal Task RunFixtureCommand(Func<BrowserBridge, BrowserUpdate> command) => RunWindowCommand(() => command(browser));
     internal Func<PageObservation, bool>? HoldObservation { get; set; }
     internal BrowserSelection Selection => browser.ReadUpdate().Selection;

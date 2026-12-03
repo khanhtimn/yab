@@ -28,7 +28,7 @@ internal sealed class BrowserPrivateFixture(string evidence, string origin, Page
 
     private void OpenPrivateWindow()
     {
-        privateWindow = App.CreatePrivateWindow(Profile);
+        privateWindow = App.CreatePrivateWindow(new WebView2Engine(Profile));
         privateWindow.Closed += (_, _) => privateWindowClosed = true;
         privateWindow.Activate();
     }

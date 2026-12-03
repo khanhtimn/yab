@@ -9,8 +9,8 @@ public sealed partial class MainWindow
     private readonly Dictionary<PageSurface, StackPanel> recoveryPanes = [];
 
     private bool CanInspect(BrowserSelection selection) =>
-        !closed && !presenting && AddressBox.IsEnabled && selection.Document is not null &&
-        selection.Surface == surface && page is not null;
+        !closed && !presenting && AddressBox.IsEnabled && selection.Document is { } document &&
+        selection.Surface == surface && page?.CanOpenDevTools(document.NavigationID) == true;
 
     private void RenderRendererState()
     {

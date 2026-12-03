@@ -25,6 +25,7 @@ internal interface ILivePage : IDisposable
     void Reload();
     void RestoreFocus();
     void SetSelectedForInspection(bool selected) { }
+    bool CanOpenDevTools(ulong navigationID);
     Task<bool> OpenDevToolsAsync(ulong navigationID);
 #if YAB_FIXTURE
     string FixtureProfile { get; }
@@ -34,16 +35,18 @@ internal interface ILivePage : IDisposable
 #endif
 }
 
+#if YAB_FIXTURE
 internal enum PageEngine { WebView2, Cef }
+#endif
 
-internal sealed class WebView2Engine(string dataRoot, bool enableBrowserExtensions, bool allowFixtureAutoplay = false) : IPageEngine
+internal sealed class WebView2Engine(string dataRoot, bool enableBrowserExtensions = false, bool allowFixtureAutoplay = false) : IPageEngine
 {
     private Task<CoreWebView2Environment>? environment;
 
     public ILivePage Create(BrowserSelection selection, Action<PageObservation> observe, Action focusAddress,
                             Action pageFocused, Action historyChanged)
     {
-        if (environment is null)
+        if (environment is null || environment.IsFaulted)
         {
             var options = new CoreWebView2EnvironmentOptions { AreBrowserExtensionsEnabled = enableBrowserExtensions };
             if (allowFixtureAutoplay)
@@ -174,15 +177,22 @@ internal sealed class WebView2Page(
 
     public Task<bool> OpenDevToolsAsync(ulong navigationID)
     {
-        if (closed || rendererFailed || document != navigationID || view.CoreWebView2 is not { } core ||
-            !core.Settings.AreDevToolsEnabled)
+        if (!CanOpenDevTools(navigationID))
             return Task.FromResult(false);
-        core.OpenDevToolsWindow();
+        view.CoreWebView2.OpenDevToolsWindow();
         return Task.FromResult(true);
     }
 
+    public bool CanOpenDevTools(ulong navigationID) =>
+        !closed && !rendererFailed && document == navigationID && view.CoreWebView2?.Settings.AreDevToolsEnabled == true;
+
 #if YAB_FIXTURE
     internal CoreWebView2Profile FixtureExtensionProfile => view.CoreWebView2.Profile;
+    internal bool FixtureDevToolsEnabled
+    {
+        get => view.CoreWebView2.Settings.AreDevToolsEnabled;
+        set => view.CoreWebView2.Settings.AreDevToolsEnabled = value;
+    }
 #if YAB_MEDIA_TRIAL
     internal bool FixturePlayingAudio => view.CoreWebView2.IsDocumentPlayingAudio;
 #endif

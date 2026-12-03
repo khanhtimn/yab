@@ -8,7 +8,13 @@ Use Windows 11 x64, Swift 6.4.3 with its matching SDK and runtime, Visual Studio
 
     powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\build.ps1 -Run
 
-Omit -Run to build only or add -Test to run the shared Swift suites before building. Build output lives in .build/windows/host. The ordinary development shell uses WebView2 and keeps its website data in the Yab Dev directory under LocalAppData.
+Omit -Run to build only or add -Test to run the shared Swift suites before building. Build output lives in .build/windows/host. The ordinary development shell uses WebView2 composition. Its windows share an app-owned WebView2 environment, and Swift's profile IDs select website storage inside that environment. The default data directory is Yab Dev under LocalAppData.
+
+Run the normal executable against disposable data on an unlocked desktop.
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\verify.ps1 -Production
+
+The verifier opens regular and private windows through the native shell, checks cookie and local storage continuity across shared Spaces and regular windows, checks separation of independent Spaces and InPrivate, and relaunches with the same profile. It checks for the loaded WebView2 and Swift modules. The debug executable accepts an absolute `YAB_WINDOWS_DEV_DATA_ROOT` so the verifier can leave your usual development profile alone. [Engine decision](../docs/windows-port-engine.md)
 
 ## Address field
 

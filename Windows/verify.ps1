@@ -6,12 +6,16 @@ param(
     [switch]$Private,
     [switch]$Recovery,
     [switch]$Hosting,
+    [switch]$Production,
     [ValidateSet('snap', 'dpi', 'theme', 'screen-reader')][string[]]$HostingCapture,
     [string]$StorePackage,
     [ValidateSet('webview2', 'cef')][string]$Engine = 'webview2'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Production -and ($Engine -ne 'webview2' -or $Session -or $Spaces -or $VerifyField -or $Private -or $Recovery -or $Hosting -or $StorePackage)) {
+    throw 'Use -Production by itself to verify the normal WebView2 host.'
+}
 if ($VerifyField -and $Engine -ne 'webview2') { throw 'Run the field fixture with WebView2 to exercise the drive path.' }
 if ($Session -and ($Engine -ne 'webview2' -or $VerifyField -or $Spaces)) {
     throw 'Run -Session by itself with WebView2.'
@@ -36,9 +40,9 @@ if ($StorePackage) {
     }
 }
 $build = Join-Path $PSScriptRoot '../.build/windows'
-if (!$SkipBuild) { & "$PSScriptRoot/build.ps1" -Fixture -Engine $Engine }
-$app = Join-Path $build 'fixture-host/YabWindows.exe'
-if (!(Test-Path $app)) { throw 'The native Windows fixture host is missing. Run build.ps1 -Fixture.' }
+if (!$SkipBuild) { & "$PSScriptRoot/build.ps1" -Fixture:(!$Production) -Engine $Engine }
+$app = Join-Path $build $(if ($Production) { 'host/YabWindows.exe' } else { 'fixture-host/YabWindows.exe' })
+if (!(Test-Path $app)) { throw "The Windows host is missing at $app. Run the verifier without -SkipBuild." }
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, WindowsBase, System.Drawing, System.Windows.Forms
 Add-Type -ReferencedAssemblies System.Drawing @'
@@ -305,7 +309,7 @@ function Submit-FixtureAddress([string]$Text) {
     $null = Wait-For 'entered address has keyboard focus' {
         $field.Current.HasKeyboardFocus -and $value.Current.Value -eq $Text
     }
-    if (![FixtureDesktop]::OwnsForeground($browser.MainWindowHandle)) {
+    if (![FixtureDesktop]::OwnsForeground([IntPtr]$window.Current.NativeWindowHandle)) {
         throw 'The fixture no longer owns keyboard input.'
     }
     [FixtureDesktop]::PressEnter()
@@ -483,6 +487,12 @@ try {
     $env:DOTNET_ROOT = (Get-Content "$appDir/dotnet-root.txt" -Raw).Trim()
     $env:Path = $runtime + ';' + (($env:Path -split ';' | Where-Object { $_ -notmatch '\\Swift\\Toolchains\\' }) -join ';')
 
+    if ($Production) {
+        . "$PSScriptRoot/Tests/verify-production.ps1"
+        Invoke-ProductionCheck
+        return
+    }
+
     if ($StorePackage) {
         $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
         $null = Wait-For 'the WebView2 extension fixture' { Test-Path "$evidence/store-pass.txt" }
@@ -495,6 +505,7 @@ try {
 
     if ($Recovery) {
         $browser = Start-Process -FilePath $app -WorkingDirectory $appDir -PassThru
+        $unpaintedInspectors = @()
         foreach ($stage in 'devtools-before', 'renderer-failed', 'renderer-recovered', 'devtools-after') {
             if ($stage -like 'devtools-*') {
                 $null = Read-SessionStage "$stage-request"
@@ -528,10 +539,12 @@ try {
                 } catch {
                     [FixtureDesktop]::DescribeWindows($handle) | Set-Content "$evidence/$stage-windows.txt"
                     Save-Window $handle "$stage-unpainted"
-                    throw
+                    if ($_.Exception.Message -ne "Timed out waiting for painted $stage.") { throw }
+                    # Collect the renderer and stale-document evidence even when the inspector is blank.
+                    $unpaintedInspectors += $stage
                 }
             }
-            Save-Window $handle $stage
+            if ($stage -notin $unpaintedInspectors) { Save-Window $handle $stage }
             New-Item -ItemType File "$evidence/$stage.continue" | Out-Null
             if ($stage -eq 'renderer-failed') {
                 Click-Page 'renderer-reload'
@@ -542,6 +555,7 @@ try {
             throw 'The recovery fixture host did not close cleanly.'
         }
         Get-Content "$evidence/recovery-pass.txt"
+        if ($unpaintedInspectors) { throw "DevTools did not paint in $($unpaintedInspectors -join ', ')." }
         return
     }
 
