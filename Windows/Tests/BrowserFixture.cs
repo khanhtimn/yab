@@ -115,11 +115,7 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
             File.WriteAllText(Path.Combine(evidence, "navigation-pass.txt"),
                 "PASS: typed address and page link, shared website state, isolated profile, retired completion rejection, Swift runtime and ABI.");
             var shortcutWorked = await CheckFocusAsync(window);
-            Require(shortcutWorked || candidate == PageEngine.WebView2,
-                    "CEF Ctrl+L no longer moved focus from the webpage input to Address.");
-            var focus = shortcutWorked
-                ? "Ctrl+L and Escape passed"
-                : "Ctrl+L reached the page instead of Address; Escape after clicking Address passed";
+            Require(shortcutWorked, $"{candidate} Ctrl+L did not move focus from the webpage input to Address.");
             if (Environment.GetEnvironmentVariable("YAB_WINDOWS_VERIFY_FIELD") == "1")
             {
                 await CheckAddressFieldAsync(window);
@@ -130,7 +126,7 @@ internal sealed partial class BrowserFixture(string evidence, string origin, Pag
                 await CheckSpaceMovesAsync(window, linked.Surface);
                 Signal("spaces-pass.txt", "Live split moves, profile isolation, undo, and removal of the originating Space passed.");
             }
-            Signal("result.txt", $"{candidate}: navigation, profiles, and stale observation passed. {focus}.");
+            Signal("result.txt", $"{candidate}: navigation, profiles, stale observation, Ctrl+L, and Escape passed.");
         }
         catch (Exception error)
         {

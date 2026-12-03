@@ -12,7 +12,7 @@ Omit -Run to build only or add -Test to run the shared Swift suites before build
 
 ## Address field
 
-Click the address in the sidebar to open the command field over the page. Type an address, Windows drive or UNC path, search phrase, or command name. Use the arrow keys and Enter to choose an offer, or Escape to return to the page. Exact available commands appear above matching history and the web search offer. Reload Page also matches "refresh". Type "full screen" to find the action for the current window state. Ctrl+R and F11 invoke these actions while the native shell has keyboard focus.
+Press Ctrl+L or click the address in the sidebar to open the command field over the page. Type an address, Windows drive or UNC path, search phrase, or command name. Use the arrow keys and Enter to choose an offer, or Escape to return to the page. Exact available commands appear above matching history and the web search offer. Reload Page also matches "refresh". Type "full screen" to find the action for the current window state. Ctrl+R and F11 invoke these actions while the native shell has keyboard focus.
 
 Yab sends search text when you submit a search. The development build uses Google unless the YAB_WINDOWS_SEARCH_TEMPLATE environment variable supplies a valid HTTP or HTTPS search URL with a %s placeholder for the words.
 
@@ -77,7 +77,7 @@ The CEF build uses CMake 3.21 or newer. Set YAB_CMAKE to the executable path if 
 
 Both runs start the same WinUI shell and local HTTP fixture. The verifier types an address, follows an in-page link, checks cookie and local storage across shared and independent website profiles, delivers a retired surface's completion after its replacement, and exercises Ctrl+L and Escape from a real webpage input. The runtime log records the actual version and hosting mode, the Swift libraries, and the named C ABI exports.
 
-The verifier prints an evidence directory under .build/windows containing screenshots, the loopback request log, runtime details, observations, and the result. A WebView2 Ctrl+L miss is reported in the result after Escape is checked from a separate native Address click. Regressions in CEF's focus round trip and either engine's shared fixture fail the run. Set YAB_PYTHON to use another Python 3 executable. Use -SkipBuild to reuse a fixture host built for the requested engine.
+The verifier prints an evidence directory under .build/windows containing screenshots, the loopback request log, runtime details, observations, and the result. A Ctrl+L miss is reported after Escape is checked from a separate native Address click. Regressions in either engine's focus round trip or shared fixture fail the run. Set YAB_PYTHON to use another Python 3 executable. Use -SkipBuild to reuse a fixture host built for the requested engine.
 
 For the native hosting matrix, run these commands in Windows PowerShell. Omit `-HostingCapture` to run only the baseline interaction. For the full matrix, follow the prompts in order and record or restore any desktop settings you change for the trial.
 

@@ -11,6 +11,7 @@ public sealed partial class MainWindow : Window
     private readonly IPageEngine engine;
     private readonly Action? openWindow;
     private readonly Action? openPrivateWindow;
+    private readonly WebViewAddressShortcut? webViewAddressShortcut;
     private readonly Dictionary<PageSurface, ILivePage> pages = new();
     private readonly Dictionary<PageSurface, string> pendingNavigations = new();
     private readonly Queue<PageObservation> pendingLinks = new();
@@ -64,11 +65,14 @@ public sealed partial class MainWindow : Window
         if (candidate == PageEngine.Cef)
             AppWindow.Closing += OnCefWindowClosing;
         InitializeAddressField();
+        if (candidate == PageEngine.WebView2)
+            webViewAddressShortcut = new(WinRT.Interop.WindowNative.GetWindowHandle(this), QueueWebViewAddress);
         RendererStateChanged += RenderRendererState;
         browser.Changed += OnOtherWindowChanged;
         Closed += (_, _) =>
         {
             closed = true;
+            webViewAddressShortcut?.Dispose();
             DisposePages();
             browser.Changed -= OnOtherWindowChanged;
             browser.Dispose();

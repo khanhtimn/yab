@@ -28,9 +28,15 @@ Windows 11 Pro x64, version 26H2, build 26300.9974. The fixture used fresh tempo
 
 The DPI move, Snap, and theme rounds reproduced the same Ctrl+L and UI Automation differences as the baseline. Display 2 was restored to 100% and the default app mode was restored to Dark after the runs.
 
+## Sidebar follow-up
+
+In the approved sidebar shell, WebView2 initially forwarded Ctrl+L to the focused fixture input. The window's UI thread received the message before WebView2 forwarded it. The host now handles that exact chord when a visible WebView2 in the foreground Yab window has focus. Both candidates passed Ctrl+L without a webpage key event, Escape focus return, and typing in the original input. The centered field painted over the live page, accepted clicks, and uncovered the page on Escape. The focused WebView2 input still appeared as a generic Win32 pane, and overlay point lookup returned `PopupHost` in both candidates. The offer remained discoverable in the automation tree.
+
+NVDA 2026.3.1 announced “Enter Full Screen, F11” after keyboard selection in the sidebar field with each candidate. The new sidebar has yet to repeat the earlier Snap, mixed-DPI, theme, and IME checks. [Focus ticket](https://github.com/khanhtimn/yab/issues/11)
+
 ## Implications for the engine decision
 
-Stock CEF met the keyboard and focused web element checks in this shell. The next CEF comparison needs the intended distributable settings to establish whether its HWND hosting, accessibility, and inspector results hold with the shipping sandbox and rendering configuration. WebView2's current WinUI composition control still needs a tested accelerator path for Ctrl+L and a usable UI Automation focus handoff to the page. The offer selection needs a screen-reader announcement in the shared WinUI shell. [Engine decision](https://github.com/khanhtimn/yab/issues/7)
+Stock CEF met the keyboard and focused web element checks in this shell. The next CEF comparison needs the intended distributable settings to establish whether its HWND hosting, accessibility, and inspector results hold with the shipping sandbox and rendering configuration. WebView2 still needs a usable UI Automation focus handoff to the page. [Engine decision](https://github.com/khanhtimn/yab/issues/7)
 
 This run covers standard Light and Dark themes, one left Snap layout, and one Windows build and device configuration. Contrast themes and the release OS coverage remain to be verified. Store behavior, licensed playback, Apple Pay, and passkeys have separate evidence requirements. [Engine and hosting plan](windows-port-engine.md)
 

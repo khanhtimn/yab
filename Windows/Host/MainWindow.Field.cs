@@ -141,6 +141,19 @@ public sealed partial class MainWindow
 
     private void OnOpenAddressClicked(object sender, RoutedEventArgs args) => OpenAddress();
 
+    private bool QueueWebViewAddress()
+    {
+        if (closed || presenting || !AddressBox.IsEnabled || Root.XamlRoot is not { } root ||
+            FocusManager.GetFocusedElement(root) is not WebView2 view)
+            return false;
+        foreach (var (key, live) in pages)
+        {
+            if (live.View == view && presented?.VisibleSurfaces.Contains(key) == true)
+                return DispatcherQueue.TryEnqueue(() => FocusAddressFromPage(key));
+        }
+        return false;
+    }
+
     private bool OpenAddress()
     {
         if (closed || presenting || !AddressBox.IsEnabled)
